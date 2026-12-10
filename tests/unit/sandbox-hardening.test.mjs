@@ -38,6 +38,8 @@ test(
     assert.equal(r.sandboxUnavailable, true);
     assert.equal(r.exitCode, 126);
     assert.equal(fs.existsSync(marker), false, "the command must not have executed on the host");
+    fs.mkdirSync(path.join(ws, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "tests", "test_blocked.py"), "def test_x():\n    assert True\n");
     const t = await executeTool("run_tests", {}, { root: ws });
     assert.equal(t.ok, false);
     assert.equal(t.errorClass, "infrastructure_failure");

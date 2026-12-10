@@ -32,7 +32,7 @@ export const SANDBOX_DEFAULTS = Object.freeze({
   maxOutput: 64 * 1024,
   maxFileBytes: 50 * 1024 * 1024,
   diskQuotaMb: 256,
-  tmpfsMb: 64,
+  tmpfsMb: 256,
   nofile: 256,
 });
 
@@ -256,6 +256,22 @@ function release() {
 }
 export const sandboxLoad = () => ({ active: sem.active, waiting: sem.waiters.length, max: maxConcurrency() });
 
+// Toolchain settings for offline, cache-in-/tmp operation inside the sandbox.
+export const TOOLCHAIN_ENV = Object.freeze([
+  ["CI", "1"],
+  ["npm_config_cache", "/tmp/.npm"],
+  ["npm_config_update_notifier", "false"],
+  ["npm_config_fund", "false"],
+  ["npm_config_audit", "false"],
+  ["GOCACHE", "/tmp/gocache"],
+  ["GOPATH", "/tmp/go"],
+  ["GOTOOLCHAIN", "local"],
+  ["GOPROXY", "off"],
+  ["GOFLAGS", "-mod=readonly"],
+  ["CARGO_HOME", "/tmp/cargo"],
+  ["CARGO_NET_OFFLINE", "true"],
+]);
+
 // ---------- docker argument builder (pure; unit-tested) ----------
 
 export function containerUser() {
@@ -282,7 +298,9 @@ export function buildDockerArgs({ root, argv, name, network = false, memMb, cpus
     "--pids-limit", String(o.pids),
     "--ulimit", `nofile=${o.nofile}:${o.nofile}`,
     "--ulimit", `fsize=${o.maxFileBytes}:${o.maxFileBytes}`,
-    "--tmpfs", `/tmp:rw,noexec,nosuid,size=${o.tmpfsMb}m`,
+    // /tmp is executable on purpose: `go test` and similar toolchains build and run test binaries there. The workspace
+    // is writable and executable anyway, so noexec on /tmp would not add a real boundary.
+    "--tmpfs", `/tmp:rw,exec,nosuid,nodev,mode=1777,size=${o.tmpfsMb}m`,
     "-v", `${root}:/workspace:rw`,
   );
   for (const rel of readOnlyPaths) {
@@ -292,6 +310,7 @@ export function buildDockerArgs({ root, argv, name, network = false, memMb, cpus
   args.push(
     "-w", "/workspace",
     "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PYTHONUNBUFFERED=1", "-e", "PYTEST_ADDOPTS=-p no:cacheprovider",
+    ...TOOLCHAIN_ENV.flatMap(([k, v]) => ["-e", `${k}=${v}`]),
     image, ...argv,
   );
   return args;

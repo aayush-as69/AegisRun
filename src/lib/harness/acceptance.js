@@ -5,8 +5,11 @@
 //   2. every validator in the LATEST round passed;
 //   3. when a protected-file vault exists, that round includes a passing protected_integrity check;
 //   4. no state-changing tool call succeeded after that round started (so the verified workspace is the final one);
-//   5. no validator in that round was an infrastructure failure (a validator that could not run is not a pass).
+//   5. no validator in that round was an infrastructure failure (a validator that could not run is not a pass);
+//   6. at least one functional check (tests, build, lint, syntax/imports, evidence) ran: structural checks alone
+//      (integrity, git diff, JSON config) cannot complete an execution.
 
+const STRUCTURAL = new Set(["protected_integrity", "git_diff", "config", "acceptance_snapshot"]);
 const MUTATING_TOOLS = new Set(["write_file", "edit_file", "delete_file", "format_file", "shell", "run_python"]);
 
 const ts = (x) => new Date(x?.createdAt ?? x?.created_at ?? 0).getTime();
@@ -39,6 +42,8 @@ export function acceptanceGate({ verifications = [], toolCalls = [], requireInte
   if (missingExit.length) reasons.push(`validators without a recorded exit code: ${missingExit.map((v) => v.type).join(", ")}`);
   if (requireIntegrity && !round.some((v) => v.type === "protected_integrity" && v.passed)) reasons.push("protected acceptance files were not verified intact");
   for (const t of requiredTypes) if (!round.some((v) => v.type === t)) reasons.push(`verification contract requires '${t}' but it did not run`);
+  // Structural checks alone prove nothing about behaviour: a repository with no tests, build or lint cannot "pass".
+  if (!round.some((v) => !STRUCTURAL.has(v.type))) reasons.push("no functional check ran (no tests, build, lint or evidence validator was detected); add verification.commands or required validators");
   const start = Math.min(...round.map(ts));
   const after = toolCalls.filter((c) => c.status === "ok" && MUTATING_TOOLS.has(c.tool) && !(c.meta?.observation) && ts(c) > start);
   if (after.length) reasons.push(`workspace changed after verification (${after.map((c) => c.tool).join(", ")}); the final state was never verified`);

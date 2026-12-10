@@ -5,6 +5,7 @@ import { runSandboxed, ensurePythonDeps } from "./sandbox.js";
 import { assessShell, gitHost, isTestPath, validateArgs } from "./tools.js";
 import { sha256, truncate } from "./util.js";
 import { checkIntegrity, prepareVerificationSnapshot, removeSnapshot } from "./protected.js";
+import { ECOSYSTEMS, detectEcosystems, toolchainMissing } from "./ecosystems.js";
 
 const SYNTAX_PY = `import ast, sys, pathlib
 bad = 0
@@ -55,16 +56,23 @@ const mk = (type, validator, exitCode, output, t0) => ({ type, validator, exitCo
 
 async function sandboxed(type, validator, argv, root, timeoutMs = 60000) {
   const t0 = Date.now();
-  const r = await runSandboxed({ argv, cwd: root, timeoutMs });
+  const r = await runSandboxed({ argv, cwd: root, timeoutMs, maxOutput: 256 * 1024 });
   let out = `${r.stdout}${r.stderr ? "\n" + r.stderr : ""}`;
   let code = r.exitCode;
   if (r.timedOut) out += "\n[timed out]";
   if (r.spawnError) out += `\n[infrastructure] ${r.spawnError}`;
+  const missing = !r.spawnError && toolchainMissing(r);
+  if (missing) out += `\n[infrastructure] '${argv[0]}' is not available in the sandbox image; this check could not run`;
   if (code === null || code === undefined) code = 1;
   const res = mk(type, validator, code, out, t0);
-  if (r.spawnError) res.infrastructure = true;
+  if (r.spawnError || missing) res.infrastructure = true;
   return res;
 }
+
+const NODE_SYNTAX = `const fs=require("fs"),p=require("path"),{execFileSync}=require("child_process");let bad=0;
+const walk=(d)=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){if(e.name.startsWith(".")||e.name==="node_modules")continue;const f=p.join(d,e.name);
+if(e.isDirectory())walk(f);else if(/\\.(c|m)?js$/.test(e.name)){try{execFileSync(process.execPath,["--check",f],{stdio:"pipe"})}catch(x){bad=1;process.stdout.write(String(x.stderr))}}}};
+walk(".");process.exit(bad);`;
 
 /**
  * Run the applicable validators for a workspace.
@@ -119,6 +127,23 @@ async function runValidators({ root, execRoot, config, want, results }) {
     if (mods.length) results.push(await sandboxed("imports", `importlib.import_module x${mods.length}`, ["python", "-c", IMPORT_PY, ...mods], execRoot));
   }
   if (want("lint") && hasPy) results.push(await sandboxed("lint", "python -m pyflakes .", ["python", "-m", "pyflakes", "."], execRoot));
+
+  // Other ecosystems (Node, Go, Rust, Java, C/CMake). Compiled ecosystems get a longer timeout.
+  const ecoTimeout = Math.min(Math.max(Number(config.verifyTimeoutMs) || 300_000, 10_000), 1_800_000);
+  for (const id of detectEcosystems(files)) {
+    if (id === "python") continue;
+    const eco = ECOSYSTEMS.find((e) => e.id === id);
+    for (const v of eco.validators(execRoot)) {
+      if (!want(v.type) && !want(id)) continue;
+      if (v.precheckFailure) {
+        results.push(Object.assign(mk(v.type, v.validator, 1, v.precheckFailure, Date.now()), { infrastructure: true }));
+        continue;
+      }
+      const r = v.nodeSyntax ? await sandboxed(v.type, v.validator, ["node", "-e", NODE_SYNTAX], execRoot, ecoTimeout) : await sandboxed(v.type, v.validator, v.argv, execRoot, ecoTimeout);
+      if (v.optional && r.infrastructure) continue; // e.g. clippy not installed: skip, do not count as a pass
+      results.push(r);
+    }
+  }
 
   if (want("config")) {
     const jsons = files.filter((f) => f.endsWith(".json"));

@@ -8,6 +8,8 @@ import { sha256, canonical, truncate, redact } from "./util.js";
 import { crustdata } from "./integrations/crustdata.js";
 import { olostep } from "./integrations/olostep.js";
 import { wrapUntrusted } from "./integrations/untrusted.js";
+import { isProtectedPath } from "./protected.js";
+import { detectEcosystems } from "./ecosystems.js";
 
 export const RISK_ORDER = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
 const maxRisk = (a, b) => (RISK_ORDER[a] >= RISK_ORDER[b] ? a : b);
@@ -60,14 +62,14 @@ export function validateArgs(schema, value, p = "args") {
 
 // ---------- path & command policy ----------
 const CONFIG_RE = /(^|\/)(requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|Dockerfile|Makefile|\.github\/.*|[^/]+\.(json|toml|cfg|ini|ya?ml))$/i;
-const TEST_RE = /(^|\/)(tests?\/|test_[^/]*\.py$|[^/]*_test\.py$|conftest\.py$)/i;
+// One definition of "protected acceptance file", shared with the vault (protected.js).
 export const isConfigPath = (rel) => CONFIG_RE.test(rel);
-export const isTestPath = (rel) => TEST_RE.test(rel);
+export const isTestPath = (rel) => isProtectedPath(rel);
 
 const READONLY_CMDS = new Set(["ls", "cat", "head", "tail", "wc", "grep", "pwd", "echo"]);
 const WRITE_CMDS = { mkdir: "MEDIUM", touch: "MEDIUM", cp: "MEDIUM", mv: "HIGH", rm: "HIGH", chmod: "HIGH" };
 const PY_MODULES = new Set(["pytest", "pyflakes", "compileall", "json.tool", "unittest"]);
-const DENIED_CMDS = new Set(["sudo", "su", "curl", "wget", "nc", "ncat", "ssh", "scp", "bash", "sh", "zsh", "dash", "powershell", "pwsh", "cmd", "docker", "kubectl", "dd", "mkfs", "shutdown", "reboot", "kill", "pkill", "eval", "env", "printenv", "export", "set", "pip", "pip3", "npm", "npx", "git", "chown", "mount", "nohup", "crontab"]);
+const DENIED_CMDS = new Set(["sudo", "su", "curl", "wget", "nc", "ncat", "ssh", "scp", "bash", "sh", "zsh", "dash", "powershell", "pwsh", "cmd", "docker", "kubectl", "dd", "mkfs", "shutdown", "reboot", "kill", "pkill", "eval", "env", "printenv", "export", "set", "pip", "pip3", "npx", "pnpm", "yarn", "git", "chown", "mount", "nohup", "crontab"]);
 const META_RE = /[;&|<>`$\n\r\\(){}]/;
 
 function tokenize(cmd) {
@@ -127,10 +129,40 @@ export function assessShell(command) {
     return { argv: ["python", ...argv.slice(1)], risk: "MEDIUM", permissions: ["exec:sandbox"] };
   }
   if (exe === "pytest") return { argv: ["python", "-m", "pytest", ...argv.slice(1)], risk: "MEDIUM", permissions: ["exec:sandbox"] };
-  return { denied: `command '${exe}' is not on the allowlist (ls cat head tail wc grep pwd echo mkdir touch cp mv rm chmod python pytest)` };
+  // Toolchains: build/test/run inside the sandbox (no network). Installing or fetching dependencies is harness-owned.
+  const sub = argv[1];
+  if (exe === "npm") {
+    if (sub === "test" || sub === "t") return { argv, risk: "MEDIUM", permissions: ["exec:sandbox"] };
+    if (sub === "run" && argv[2] && !argv[2].startsWith("-")) return { argv, risk: "MEDIUM", permissions: ["exec:sandbox"] };
+    return { denied: `npm ${sub || ""} is not permitted: only 'npm test' and 'npm run <script>'; dependency installation is done by the harness (verification.install)` };
+  }
+  if (exe === "node") {
+    if (!sub || sub.startsWith("-")) return { denied: "use 'node <script>'; -e/-p/inspect and interactive modes are not permitted" };
+    return { argv, risk: "MEDIUM", permissions: ["exec:sandbox"] };
+  }
+  if (exe === "go") {
+    if (["build", "test", "vet", "run", "fmt", "list", "version", "env"].includes(sub)) return { argv, risk: "MEDIUM", permissions: ["exec:sandbox"] };
+    return { denied: `go ${sub || ""} is not permitted (allowed: build test vet run fmt list version env; module downloads are disabled)` };
+  }
+  if (exe === "gofmt") return { argv, risk: sub === "-w" || argv.includes("-w") ? "MEDIUM" : "LOW", permissions: ["exec:sandbox"] };
+  if (exe === "cargo") {
+    if (["build", "test", "check", "clippy", "fmt", "run"].includes(sub)) return { argv: [...argv, ...(argv.includes("--offline") || sub === "fmt" ? [] : ["--offline"])], risk: "MEDIUM", permissions: ["exec:sandbox"] };
+    return { denied: `cargo ${sub || ""} is not permitted (allowed: build test check clippy fmt run, always --offline)` };
+  }
+  return { denied: `command '${exe}' is not on the allowlist (ls cat head tail wc grep pwd echo mkdir touch cp mv rm chmod python pytest npm test|run node go cargo gofmt)` };
 }
 
 // ---------- helpers for tools ----------
+function listForDetection(root, dir = "", out = [], depth = 0) {
+  if (depth > 6 || out.length > 5000) return out;
+  for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+    if (e.name.startsWith(".") || e.name === "node_modules" || e.name === "__pycache__" || e.name === "target") continue;
+    const rel = dir ? `${dir}/${e.name}` : e.name;
+    if (e.isDirectory() && !e.isSymbolicLink()) listForDetection(root, rel, out, depth + 1);
+    else out.push(rel);
+  }
+  return out;
+}
 const ok = (output, extra = {}) => ({ ok: true, output: String(output), ...extra });
 const fail = (output, errorClass = "tool_failure", extra = {}) => ({ ok: false, output: String(output), errorClass, ...extra });
 
@@ -284,10 +316,18 @@ export const TOOLS = {
     },
   },
   run_tests: {
-    description: "Run the pytest suite in the sandbox. Optional path / -k keyword.",
-    risk: "LOW", permissions: ["exec:sandbox"], timeoutMs: 60000, env: "sandbox",
+    description: "Run the project's tests in the sandbox: pytest for Python (optional path / -k keyword), otherwise npm test, go test ./... or cargo test.",
+    risk: "LOW", permissions: ["exec:sandbox"], timeoutMs: 300000, env: "sandbox",
     inputSchema: { type: "object", additionalProperties: false, properties: { path: PATH, keyword: S({ maxLength: 100 }) } },
     async run(a, c) {
+      const files = listForDetection(c.root);
+      const pyTests = files.some((f) => f.endsWith(".py") && isTestPath(f));
+      if (!pyTests) {
+        const eco = detectEcosystems(files);
+        const argv = eco.includes("node") ? ["npm", "test", "--silent"] : eco.includes("go") ? ["go", "test", "./..."] : eco.includes("rust") ? ["cargo", "test", "--offline", "--quiet"] : null;
+        if (!argv) return fail("no test suite detected (pytest, npm test, go test or cargo test)");
+        return sandboxResult(await runSandboxed({ argv, cwd: c.root, timeoutMs: Math.max(c.timeoutMs, 120000), readOnlyPaths: c.readOnlyPaths || [] }), argv.join(" "));
+      }
       await ensurePythonDeps();
       const argv = ["python", "-m", "pytest", "-q", "--tb=short", "--no-header"];
       if (a.path) argv.push(resolveInWorkspace(c.root, a.path).rel);

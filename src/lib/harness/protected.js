@@ -11,18 +11,21 @@
 // So deleting a failing test, weakening an assertion, or dropping a conftest.py that skips tests cannot make
 // verification pass; it is reported as a violation instead.
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { RUNS_ROOT, DATA_DIR } from "./sandbox.js";
 import { sha256 } from "./util.js";
 
 export const VAULT_ROOT = path.join(DATA_DIR, "vault");
 
-const TEST_RE = /(^|\/)(tests?\/|test_[^/]*\.py$|[^/]*_test\.py$|conftest\.py$|[^/]*\.(test|spec)\.[cm]?[jt]sx?$|__tests__\/)/i;
-const ORACLE_FILES = new Set(["aegis.verify.json", "pytest.ini", "tox.ini"]);
+const TEST_RE = /(^|\/)(tests?\/|test_[^/]*\.py$|[^/]*_test\.(py|go)$|conftest\.py$|[^/]*\.(test|spec)\.[cm]?[jt]sx?$|__tests__\/)/i;
+const ORACLE_FILES = new Set(["aegis.verify.json", "pytest.ini", "tox.ini", ".mocharc.json", ".mocharc.yml", ".mocharc.js"]);
+// Test-runner configuration decides which tests run: sealed like the tests themselves.
+const ORACLE_RE = /(^|\/)(jest|vitest|playwright|karma|ava)\.config\.[cm]?[jt]s(on)?$/i;
 
 export function isProtectedPath(rel, extra = []) {
   const r = String(rel).replace(/\\/g, "/").replace(/^\.\//, "");
-  if (TEST_RE.test(r) || ORACLE_FILES.has(r)) return true;
+  if (TEST_RE.test(r) || ORACLE_FILES.has(r) || ORACLE_RE.test(r)) return true;
   return extra.some((p) => r === p || r.startsWith(p.replace(/\/?$/, "/")));
 }
 
@@ -46,6 +49,14 @@ function walk(root, dir = "", out = []) {
 export const listFiles = (root) => walk(root);
 export const listProtectedFiles = (root, extra = []) => walk(root).filter((f) => isProtectedPath(f, extra));
 
+function readPkg(p) {
+  try {
+    return JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 const hashFile = (abs) => sha256(fs.readFileSync(abs).toString("base64"));
 export const vaultDirFor = (executionId) => path.join(VAULT_ROOT, executionId);
 
@@ -64,7 +75,11 @@ export function createVault(executionId, root, extra = []) {
     fs.copyFileSync(src, dst);
     files[rel] = hashFile(src);
   }
-  const manifest = { executionId, createdAt: new Date().toISOString(), extra, files, manifestHash: sha256(JSON.stringify(files)) };
+  // package.json is not sealed as a whole (dependency changes can be legitimate fixes), but its scripts are: they define
+  // what "npm test" means. The snapshot restores them and the integrity check reports changes.
+  const pkg = readPkg(path.join(root, "package.json"));
+  const packageScripts = pkg ? pkg.scripts || {} : null;
+  const manifest = { executionId, createdAt: new Date().toISOString(), extra, files, packageScripts, manifestHash: sha256(JSON.stringify(files) + JSON.stringify(packageScripts)) };
   fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest, null, 2));
   return manifest;
 }
@@ -74,7 +89,8 @@ export function readManifest(vaultDir) {
   if (!fs.existsSync(p)) return null;
   const m = JSON.parse(fs.readFileSync(p, "utf8"));
   // Detect tampering with the vault itself (it lives on the server, outside the sandbox, but check anyway).
-  if (sha256(JSON.stringify(m.files)) !== m.manifestHash) throw new Error("vault manifest hash mismatch");
+  const expected = "packageScripts" in m ? sha256(JSON.stringify(m.files) + JSON.stringify(m.packageScripts)) : sha256(JSON.stringify(m.files));
+  if (expected !== m.manifestHash) throw new Error("vault manifest hash mismatch");
   for (const [rel, h] of Object.entries(m.files)) {
     const abs = path.join(vaultDir, "files", rel);
     if (!fs.existsSync(abs) || hashFile(abs) !== h) throw new Error(`vault copy of ${rel} does not match its manifest`);
@@ -94,7 +110,12 @@ export function checkIntegrity(root, vaultDir) {
     else if (fs.lstatSync(abs).isSymbolicLink() || hashFile(abs) !== h) modified.push(rel);
   }
   const added = listProtectedFiles(root, m.extra || []).filter((rel) => !(rel in m.files));
-  return { ok: !modified.length && !deleted.length && !added.length, modified, deleted, added, protectedCount: Object.keys(m.files).length };
+  if (m.packageScripts) {
+    const now = readPkg(path.join(root, "package.json"));
+    if (!now) deleted.push("package.json");
+    else if (JSON.stringify(now.scripts || {}) !== JSON.stringify(m.packageScripts)) modified.push("package.json#scripts");
+  }
+  return { ok: !modified.length && !deleted.length && !added.length, modified, deleted, added, protectedCount: Object.keys(m.files).length + (m.packageScripts ? 1 : 0) };
 }
 
 /**
@@ -120,6 +141,17 @@ export function prepareVerificationSnapshot(root, vaultDir, label) {
     const dst = path.join(dir, rel);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.copyFileSync(path.join(vaultDir, "files", rel), dst);
+  }
+  if (m.packageScripts && fs.existsSync(path.join(dir, "package.json"))) {
+    const pkg = readPkg(path.join(dir, "package.json")) || {};
+    pkg.scripts = m.packageScripts;
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
+  }
+  // Installed dependencies are needed to run the checks; hard-link them in (cheap, no copy of the tree).
+  const nm = path.join(root, "node_modules");
+  if (fs.existsSync(nm) && !fs.lstatSync(nm).isSymbolicLink()) {
+    const r = spawnSync("cp", ["-al", nm, path.join(dir, "node_modules")], { stdio: "ignore" });
+    if (r.status !== 0) fs.cpSync(nm, path.join(dir, "node_modules"), { recursive: true, verbatimSymlinks: true });
   }
   return dir;
 }

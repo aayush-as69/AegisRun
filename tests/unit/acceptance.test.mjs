@@ -54,3 +54,11 @@ test("a validator with no exit code is not a pass", () => {
   const g = acceptanceGate({ verifications: [v("pytest", true, 1, 10, { exitCode: null })] });
   assert.equal(g.ok, false);
 });
+
+test("structural checks alone cannot complete an execution", () => {
+  const g = acceptanceGate({ verifications: [v("protected_integrity", true, 1, 10), v("git_diff", true, 1, 10), v("config", true, 1, 10)] });
+  assert.equal(g.ok, false);
+  assert.match(g.reasons.join(), /no functional check ran/);
+  assert.equal(acceptanceGate({ verifications: [v("git_diff", true, 1, 10), v("npm_test", true, 1, 10)] }).ok, true);
+  assert.equal(acceptanceGate({ verifications: [v("evidence", true, 1, 10)] }).ok, true, "research evidence validation is functional");
+});
