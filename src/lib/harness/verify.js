@@ -4,6 +4,7 @@ import path from "node:path";
 import { runSandboxed, ensurePythonDeps } from "./sandbox.js";
 import { assessShell, gitHost, isTestPath, validateArgs } from "./tools.js";
 import { sha256, truncate } from "./util.js";
+import { checkIntegrity, prepareVerificationSnapshot, removeSnapshot } from "./protected.js";
 
 const SYNTAX_PY = `import ast, sys, pathlib
 bad = 0
@@ -65,22 +66,59 @@ async function sandboxed(type, validator, argv, root, timeoutMs = 60000) {
   return res;
 }
 
-/** Run the applicable validators for a workspace. */
-export async function runVerification({ root, config = {}, only }) {
+/**
+ * Run the applicable validators for a workspace.
+ * With `vault` ({ dir, label }) the protected acceptance files are checked against their out-of-workspace copies and
+ * every code-executing validator runs in a fresh snapshot where those files are restored from the vault.
+ */
+export async function runVerification({ root, config = {}, only, vault = null }) {
   await ensurePythonDeps();
-  const files = walk(root);
   const results = [];
   const want = (t) => !only || only.includes(t);
+  let execRoot = root;
+  let snapshot = null;
+  if (vault?.dir) {
+    if (want("protected_integrity")) {
+      const t0 = Date.now();
+      let r;
+      try {
+        r = checkIntegrity(root, vault.dir);
+      } catch (e) {
+        r = { ok: false, error: e.message, modified: [], deleted: [], added: [] };
+      }
+      const lines = r.error
+        ? [`vault error: ${r.error}`]
+        : [...r.modified.map((f) => `modified: ${f}`), ...r.deleted.map((f) => `deleted: ${f}`), ...r.added.map((f) => `added: ${f}`)];
+      results.push(mk("protected_integrity", "sha256(workspace protected files) == sha256(vault copy)", r.ok ? 0 : 1, r.ok ? `${r.protectedCount} protected file(s) unchanged` : `protected acceptance files were tampered with:\n${lines.join("\n")}`, t0));
+    }
+    try {
+      snapshot = prepareVerificationSnapshot(root, vault.dir, vault.label);
+      execRoot = snapshot;
+    } catch (e) {
+      results.push(Object.assign(mk("acceptance_snapshot", "restore protected files from vault", 1, `could not build verification snapshot: ${e.message}`, Date.now()), { infrastructure: true }));
+      return results;
+    }
+  }
+  try {
+    await runValidators({ root, execRoot, config, want, results });
+  } finally {
+    removeSnapshot(snapshot);
+  }
+  return results;
+}
+
+async function runValidators({ root, execRoot, config, want, results }) {
+  const files = walk(execRoot);
   const hasPy = files.some((f) => f.endsWith(".py"));
   const hasTests = files.some((f) => f.endsWith(".py") && isTestPath(f));
 
-  if (want("pytest") && hasTests) results.push(await sandboxed("pytest", "python -m pytest -q --tb=short", ["python", "-m", "pytest", "-q", "--tb=short", "--no-header"], root));
-  if (want("syntax") && hasPy) results.push(await sandboxed("syntax", "ast.parse over all .py files", ["python", "-c", SYNTAX_PY], root));
+  if (want("pytest") && hasTests) results.push(await sandboxed("pytest", "python -m pytest -q --tb=short", ["python", "-m", "pytest", "-q", "--tb=short", "--no-header"], execRoot));
+  if (want("syntax") && hasPy) results.push(await sandboxed("syntax", "ast.parse over all .py files", ["python", "-c", SYNTAX_PY], execRoot));
   if (want("imports") && hasPy) {
     const mods = importableModules(files);
-    if (mods.length) results.push(await sandboxed("imports", `importlib.import_module x${mods.length}`, ["python", "-c", IMPORT_PY, ...mods], root));
+    if (mods.length) results.push(await sandboxed("imports", `importlib.import_module x${mods.length}`, ["python", "-c", IMPORT_PY, ...mods], execRoot));
   }
-  if (want("lint") && hasPy) results.push(await sandboxed("lint", "python -m pyflakes .", ["python", "-m", "pyflakes", "."], root));
+  if (want("lint") && hasPy) results.push(await sandboxed("lint", "python -m pyflakes .", ["python", "-m", "pyflakes", "."], execRoot));
 
   if (want("config")) {
     const jsons = files.filter((f) => f.endsWith(".json"));
@@ -90,7 +128,7 @@ export async function runVerification({ root, config = {}, only }) {
       let verifyCfg = {};
       for (const f of jsons) {
         try {
-          const parsed = JSON.parse(fs.readFileSync(path.join(root, f), "utf8"));
+          const parsed = JSON.parse(fs.readFileSync(path.join(execRoot, f), "utf8"));
           if (f === "aegis.verify.json") verifyCfg = parsed;
         } catch (e) {
           errs.push(`${f}: invalid JSON (${e.message})`);
@@ -98,7 +136,7 @@ export async function runVerification({ root, config = {}, only }) {
       }
       for (const [f, schema] of Object.entries(verifyCfg.jsonSchemas || {})) {
         try {
-          const errors = validateArgs(schema, JSON.parse(fs.readFileSync(path.join(root, f), "utf8")), f);
+          const errors = validateArgs(schema, JSON.parse(fs.readFileSync(path.join(execRoot, f), "utf8")), f);
           errs.push(...errors.map((e) => `${f}: schema violation: ${e}`));
         } catch {
           /* already reported as invalid JSON */
@@ -126,10 +164,9 @@ export async function runVerification({ root, config = {}, only }) {
       const t0 = Date.now();
       const a = assessShell(cmd);
       if (a.denied) results.push(mk("custom", cmd, 126, `custom verification command rejected by sandbox policy: ${a.denied}`, t0));
-      else results.push(await sandboxed("custom", cmd, a.argv, root));
+      else results.push(await sandboxed("custom", cmd, a.argv, execRoot));
     }
   }
-  return results;
 }
 
 /** Evidence validator for research workflows (Crustdata / Olostep). Pure function over recorded tool calls. */

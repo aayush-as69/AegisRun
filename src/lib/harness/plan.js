@@ -69,6 +69,12 @@ export function validatePlan(raw, classification) {
   if (hasFix && !out.some((s, i) => s.kind === "verify" && out.slice(0, i).some((x) => x.kind === "fix"))) {
     out.push({ title: "Independent verification", kind: "verify", description: "Appended by harness: every change must be verified.", dependsOn: [out.length - 1] });
   }
+  // Every execution carries a verification contract: no plan may reach the report without a verify step.
+  if (!out.some((s) => s.kind === "verify")) {
+    const at = out[out.length - 1].kind === "report" ? out.length - 1 : out.length;
+    out.splice(at, 0, { title: "Independent verification", kind: "verify", description: "Appended by harness: every execution must be verified before it can complete.", dependsOn: at ? [at - 1] : [] });
+    if (at < out.length - 1) out[out.length - 1].dependsOn = [at];
+  }
   if (out[out.length - 1].kind !== "report") out.push({ title: "Generate report", kind: "report", description: "Appended by harness.", dependsOn: [out.length - 1] });
   if (classification?.type === "research" && out.some((s) => s.kind === "fix" || s.kind === "baseline")) return { ok: false, errors: ["research tasks must not include repository-fix steps"] };
   return { ok: true, steps: out, errors: [] };
