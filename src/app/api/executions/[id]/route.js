@@ -2,7 +2,8 @@ import { asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { approvals, checkpoints, steps, toolCalls, verifications } from "@/db/schema";
 import { json, bad, boot } from "@/lib/api.js";
-import { getExecution, isRunning } from "@/lib/harness/orchestrator.js";
+import { getExecution, isRunning, transitionsFor } from "@/lib/harness/orchestrator.js";
+import { liveJob } from "@/lib/harness/queue.js";
 import { listEvents, chainStatus } from "@/lib/harness/events.js";
 import { ContextWindow } from "@/lib/harness/memory.js";
 import { ACTIVE, buildPlan, chainView, publicApproval, publicEvent, publicExecution, publicStep, publicToolCall, publicVerification } from "@/lib/harness/present.js";
@@ -36,7 +37,8 @@ export async function GET(_req, { params }) {
     .map((e) => ({ seq: e.seq, type: e.type, ts: e.ts, payload: e.payload }));
   return json({
     execution: {
-      ...publicExecution(ex, { verificationRuns: vers.length, compactions, active: ACTIVE.has(ex.status), running: isRunning(id) }),
+      ...publicExecution(ex, { verificationRuns: vers.length, compactions, active: ACTIVE.has(ex.status), running: isRunning(id) || (await liveJob(id))?.status === "leased", queued: (await liveJob(id))?.status === "queued", control: ex.control || null }),
+      transitions: (await transitionsFor(id)).map((t) => ({ from: t.fromState, to: t.toState, reason: t.reason, actor: t.actor, at: t.at })),
       plan: buildPlan(ex, evs),
       report: ex.report || null,
     },

@@ -1,5 +1,5 @@
 import { json, bad, boot } from "@/lib/api.js";
-import { createExecution, startExecution } from "@/lib/harness/orchestrator.js";
+import { createExecution, submitExecution } from "@/lib/harness/orchestrator.js";
 import { DEMO_TASKS } from "@/lib/harness/fixtures.js";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +28,6 @@ export async function POST(req) {
   if (!f) return bad(`workflow must be one of: ${Object.keys(FLOWS).join(", ")}`);
   const t = DEMO_TASKS.find((d) => d.id === f.base);
   const id = await createExecution({ task: t.task, workspace: t.workspace, mode: f.mode || t.mode, profile: f.profile || t.profile, provider: "mock" });
-  startExecution(id);
-  return json({ id, execution: { id } }, 201);
+  await submitExecution(id);
+  return json({ id, execution: { id } }, 202);
 }

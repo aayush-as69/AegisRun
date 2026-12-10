@@ -1,47 +1,67 @@
 // AegisRun orchestrator: owns the state machine, planning, tool authorization, approvals, verification and recovery.
 // The model only proposes plans/actions/diagnoses. Every transition below is made by this file.
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { approvals, executions, steps as stepsTable, toolCalls, verifications } from "@/db/schema";
+import { db } from "../../db/index.js";
+import { approvals, executions, stateTransitions, steps as stepsTable, toolCalls, verifications } from "../../db/schema.js";
 import { emit, aegisState } from "./events.js";
 import { newId, sleep, truncate, log, estimateTokens } from "./util.js";
 import { classify, templatePlan, validatePlan } from "./plan.js";
-import { TOOLS, validateArgs, decide, executeTool, hashAction, affectedFiles, consequencesOf, toolCatalogForModel, assessRisk } from "./tools.js";
+import { TOOLS, validateArgs, decide, executeTool, hashAction, affectedFiles, consequencesOf, toolCatalogForModel, assessRisk, actionEffect, bypassCheck } from "./tools.js";
 import { getAdapter, defaultModelFor } from "./adapters/index.js";
 import { ContextWindow, retrieveMemories, saveCheckpoint, latestCheckpoint, saveMemory } from "./memory.js";
 import { runVerification, verifyEvidence, failureSignature } from "./verify.js";
 import { materialize, WORKSPACES } from "./fixtures.js";
 import { buildReport } from "./report.js";
+import { TERMINAL, ACTIVE, assertTransition, normalizeState } from "./state-machine.js";
+import { detectBackend, sandboxUnavailableError } from "./sandbox.js";
+import { createVault, vaultDirFor, readOnlyMountsFor } from "./protected.js";
+import { acceptanceGate } from "./acceptance.js";
+import * as queue from "./queue.js";
+import fs from "node:fs";
 
-const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
-const TRANSITIONS = {
-  PENDING: ["PLANNING", "CANCELLED", "FAILED"],
-  PLANNING: ["RUNNING", "FAILED", "CANCELLED"],
-  RUNNING: ["VERIFYING", "WAITING_FOR_APPROVAL", "RETRYING", "FAILED", "CANCELLED", "COMPLETED"],
-  WAITING_FOR_APPROVAL: ["RUNNING", "FAILED", "CANCELLED"],
-  VERIFYING: ["COMPLETED", "RETRYING", "FAILED", "CANCELLED", "RUNNING"],
-  RETRYING: ["RUNNING", "FAILED", "CANCELLED"],
-};
 const MAX_STEP_ACTIONS = 14;
 const MAX_CONSECUTIVE_FAILURES = 5;
 
 class Cancelled extends Error {}
+/** Thrown when the execution must stop running on this worker without a terminal state (pause, lost lease). */
+class Suspended extends Error {
+  constructor(kind, message) {
+    super(message);
+    this.kind = kind;
+  }
+}
+class BudgetExceeded extends Error {}
 
 // ------------------------------------------------------------------ persistence helpers
 export const getExecution = async (id) => (await db.select().from(executions).where(eq(executions.id, id)).limit(1))[0] || null;
 const patchExec = (id, patch) => db.update(executions).set(patch).where(eq(executions.id, id));
 const getSteps = (id) => db.select().from(stepsTable).where(eq(stepsTable.executionId, id)).orderBy(asc(stepsTable.idx));
 
-/** All state transitions go through here; illegal transitions throw. */
+/**
+ * All state transitions go through here. Illegal transitions throw (see state-machine.js). Each transition is persisted
+ * to state_transitions with its reason and actor, and recorded in the hash-chained event log.
+ * The UPDATE is conditional on the status we read, so two writers cannot both move the same execution.
+ */
 export async function transition(id, to, extra = {}) {
+  const { reason = "", actor = "harness", ...patch } = extra;
   const ex = await getExecution(id);
   if (!ex) throw new Error("execution not found");
-  if (ex.status === to) return ex;
-  const resume = to === "RUNNING" && !TERMINAL.has(ex.status);
-  if (!resume && !(TRANSITIONS[ex.status] || []).includes(to)) throw new Error(`illegal state transition ${ex.status} -> ${to}`);
-  await patchExec(id, { status: to, ...extra, ...(TERMINAL.has(to) ? { finishedAt: new Date() } : {}) });
-  await emit(id, "state.changed", { from: ex.status, to, status: to });
+  const from = normalizeState(ex.status);
+  if (from === to) return ex;
+  assertTransition(from, to);
+  const res = await db
+    .update(executions)
+    .set({ status: to, ...patch, ...(TERMINAL.has(to) ? { finishedAt: new Date() } : {}) })
+    .where(and(eq(executions.id, id), eq(executions.status, ex.status)))
+    .returning({ id: executions.id });
+  if (!res.length) throw new Error(`concurrent state change on ${id}: expected ${ex.status}`);
+  await db.insert(stateTransitions).values({ executionId: id, fromState: from, toState: to, reason: String(reason).slice(0, 1000), actor });
+  await emit(id, "state.changed", { from, to, status: to, reason, actor });
   return ex;
+}
+
+export async function transitionsFor(id) {
+  return db.select().from(stateTransitions).where(eq(stateTransitions.executionId, id)).orderBy(asc(stateTransitions.id));
 }
 
 // ------------------------------------------------------------------ creation / control
@@ -49,7 +69,9 @@ export async function createExecution(input) {
   const id = newId("exec");
   const ws = WORKSPACES[input.workspace];
   if (!ws) throw new Error(`workspace '${input.workspace}' is not an authorized workspace`);
-  const provider = input.provider || "mock";
+  // No silent default: the caller must choose a provider. "mock" is accepted only when asked for explicitly.
+  if (!input.provider) throw new Error("provider is required (explicitly pass 'mock' for the simulated test provider)");
+  const provider = input.provider;
   const mode = ["observe", "assisted", "autonomous"].includes(input.mode) ? input.mode : "assisted";
   const profile = ["strict", "standard", "research"].includes(input.profile) ? input.profile : "standard";
   const runDir = materialize(id, input.workspace);
@@ -60,64 +82,119 @@ export async function createExecution(input) {
     approvalTimeoutMs: input.approvalTimeoutMs ?? 30 * 60 * 1000,
     backoffBaseMs: input.backoffBaseMs ?? 150,
     adapterOptions: { quirks: input.quirks || [], ...(input.adapterOptions || {}) },
+    // Hard cap on model tokens (in + out) for the whole execution. Exceeding it ends the run in BUDGET_EXCEEDED.
+    maxTotalTokens: Math.min(Math.max(Number(input.maxTotalTokens ?? 400000), 1000), 10_000_000),
+    protectedPaths: (input.protectedPaths || []).filter((p) => typeof p === "string" && p && !p.includes("..") && !p.startsWith("/")).slice(0, 50),
+    requiredValidators: (input.requiredValidators || []).filter((t) => typeof t === "string").slice(0, 10),
   };
+  // Copy the acceptance oracle out of the agent's writable workspace before anything runs.
+  const manifest = createVault(id, runDir, config.protectedPaths);
   await db.insert(executions).values({
     id, kind: input.kind || "task", task: String(input.task).slice(0, 4000), workspace: input.workspace, runDir, mode, profile,
-    provider, model: input.model || defaultModelFor(provider), config, status: "PENDING",
+    provider, model: input.model || defaultModelFor(provider), config, status: "CREATED",
+    vault: { dir: vaultDirFor(id), files: Object.keys(manifest.files).length, manifestHash: manifest.manifestHash },
   });
   await emit(id, "execution.created", { task: input.task, workspace: input.workspace, mode, profile, provider, model: input.model || defaultModelFor(provider), config });
+  await emit(id, "vault.created", { protectedFiles: Object.keys(manifest.files), manifestHash: manifest.manifestHash, note: "acceptance files copied outside the agent's writable workspace" });
   return id;
 }
 
-export function startExecution(id) {
+/**
+ * Durable submission: hand the execution to the worker queue. Idempotent per key; the HTTP request does not need to
+ * stay open (or the server stay up) for the execution to progress.
+ */
+export async function submitExecution(id, { idempotencyKey } = {}) {
+  const ex = await getExecution(id);
+  if (!ex) throw new Error("execution not found");
+  const r = await queue.enqueue({ executionId: id, kind: "run", idempotencyKey: idempotencyKey || `run:${id}` });
+  if (!r.duplicate && normalizeState(ex.status) === "CREATED") await transition(id, "QUEUED", { reason: `job ${r.job.id} enqueued` });
+  return r;
+}
+
+/**
+ * Drive an execution in this process. Called by a worker that holds the job lease (lease = { workerId }), or directly by
+ * tests/CLI for an in-process run (lease omitted). Resolves to { outcome } where outcome is the terminal state,
+ * "PAUSED", or "lease_lost".
+ */
+export function driveExecution(id, lease = null) {
   const st = aegisState();
   if (st.running.has(id)) return st.running.get(id);
-  const p = runExecution(id)
+  const p = runExecution(id, lease)
+    .then(async () => ({ outcome: normalizeState((await getExecution(id))?.status) }))
     .catch(async (e) => {
+      if (e instanceof Suspended) return { outcome: e.kind === "paused" ? "PAUSED" : "lease_lost", message: e.message };
       log("error", "orchestrator.crash", { id, error: String(e?.stack || e) });
       try {
         await finalize(id, "FAILED", `orchestrator error: ${e.message}`, "infrastructure_failure");
       } catch {}
+      return { outcome: "FAILED", message: e.message };
     })
     .finally(() => st.running.delete(id));
   st.running.set(id, p);
   return p;
 }
+/** @deprecated kept for older callers: drives in-process without a lease. */
+export const startExecution = (id) => driveExecution(id);
 
 export const isRunning = (id) => aegisState().running.has(id);
 
 export async function cancelExecution(id, reason = "cancelled by user") {
   const ex = await getExecution(id);
-  if (!ex || TERMINAL.has(ex.status)) return false;
+  if (!ex || TERMINAL.has(normalizeState(ex.status))) return false;
   await db.update(approvals).set({ status: "cancelled", decidedBy: "system", decisionNote: reason, decidedAt: new Date() }).where(and(eq(approvals.executionId, id), eq(approvals.status, "pending")));
-  if (!isRunning(id)) {
+  await queue.cancelJobs(id, reason);
+  const live = await queue.liveJob(id);
+  if (!isRunning(id) && !(live && live.status === "leased")) {
     await finalize(id, "CANCELLED", reason);
   } else {
-    await patchExec(id, { error: reason });
+    // The driving worker (here or elsewhere) sees control=cancel_requested at its next check and stops.
+    await patchExec(id, { control: "cancel_requested", error: reason });
     await emit(id, "execution.cancel_requested", { reason });
   }
   return true;
 }
 
-/** Resume an interrupted execution from its latest checkpoint (also used after process restart). */
-export async function resumeExecution(id) {
+/** Ask the driving worker to pause at the next step boundary (after checkpointing). */
+export async function pauseExecution(id, reason = "paused by user") {
   const ex = await getExecution(id);
-  if (!ex || TERMINAL.has(ex.status) || isRunning(id)) return false;
-  startExecution(id);
+  const st = ex && normalizeState(ex.status);
+  if (!ex || TERMINAL.has(st) || st === "PAUSED") return false;
+  if (st === "CREATED" || st === "QUEUED") return false; // nothing to pause yet; cancel instead
+  await patchExec(id, { control: "pause_requested" });
+  await emit(id, "execution.pause_requested", { reason });
   return true;
 }
 
-let booted = false;
-export async function bootRecovery() {
-  if (booted) return;
-  booted = true;
-  if (process.env.AEGIS_AUTO_RESUME === "0") return;
-  const rows = await db.select({ id: executions.id }).from(executions).where(inArray(executions.status, ["PLANNING", "RUNNING", "VERIFYING", "RETRYING", "WAITING_FOR_APPROVAL"]));
-  for (const r of rows) {
-    await emit(r.id, "execution.recovered_after_restart", { note: "process restart detected; resuming from latest checkpoint" });
-    startExecution(r.id);
+/** Resume a PAUSED execution, or re-queue an interrupted one. Work continues from the latest checkpoint. */
+export async function resumeExecution(id, { reason = "resumed by user" } = {}) {
+  const ex = await getExecution(id);
+  if (!ex) return false;
+  const st = normalizeState(ex.status);
+  if (TERMINAL.has(st) || isRunning(id)) return false;
+  if (await queue.liveJob(id)) return false;
+  if (st === "PAUSED") {
+    await patchExec(id, { control: null });
+    await transition(id, "RESUMING", { reason, actor: "human" });
   }
+  await queue.enqueue({ executionId: id, kind: "run", idempotencyKey: `resume:${id}:${Date.now()}` });
+  return true;
 }
+
+/**
+ * Re-queue executions that are active but have no live job (lost enqueue, or created before the queue existed).
+ * Worker restarts do not need this: their expired leases are reclaimed by claim().
+ */
+export async function recoverOrphans({ graceMs = 30_000 } = {}) {
+  const ids = await queue.orphanedExecutions([...ACTIVE, "CREATED", "PENDING"], graceMs);
+  for (const id of ids) {
+    const r = await queue.enqueue({ executionId: id, kind: "run", idempotencyKey: `orphan:${id}:${Date.now()}` });
+    if (!r.duplicate) await emit(id, "execution.recovered_after_restart", { note: "active execution had no worker job; re-queued to resume from latest checkpoint", jobId: r.job.id });
+  }
+  return ids;
+}
+
+/** @deprecated name kept for api.js; recovery is now queue-based. */
+export const bootRecovery = () => recoverOrphans().catch((e) => log("warn", "recovery.failed", { error: e.message }));
 
 // ------------------------------------------------------------------ approvals
 export async function decideApproval(approvalId, decision, note = "", modifiedArgs = null) {
@@ -186,8 +263,8 @@ async function requestApproval(run, step, call, policy) {
 async function bumpWaiting(run, d) {
   const before = run.waiting;
   run.waiting += d;
-  if (before === 0 && run.waiting > 0) await transition(run.id, "WAITING_FOR_APPROVAL").catch(() => {});
-  if (before > 0 && run.waiting === 0) await transition(run.id, "RUNNING").catch(() => {});
+  if (before === 0 && run.waiting > 0) await transition(run.id, "WAITING_FOR_APPROVAL", { reason: "a proposed action requires human approval" }).catch(() => {});
+  if (before > 0 && run.waiting === 0) await transition(run.id, "RUNNING", { reason: "approval decided" }).catch(() => {});
 }
 
 // ------------------------------------------------------------------ model calls (traced)
@@ -196,10 +273,20 @@ async function callModel(run, method, ctx, extra) {
   try {
     const out = method === "generateAction" ? await run.adapter.generateAction(ctx, extra) : await run.adapter[method](ctx);
     const usage = out.usage || { input: estimateTokens(ctx), output: estimateTokens(out.data), estimated: true };
-    await db.update(executions).set({ tokensIn: sql`${executions.tokensIn} + ${usage.input || 0}`, tokensOut: sql`${executions.tokensOut} + ${usage.output || 0}` }).where(eq(executions.id, run.id));
+    const [tot] = await db
+      .update(executions)
+      .set({ tokensIn: sql`${executions.tokensIn} + ${usage.input || 0}`, tokensOut: sql`${executions.tokensOut} + ${usage.output || 0}` })
+      .where(eq(executions.id, run.id))
+      .returning({ tokensIn: executions.tokensIn, tokensOut: executions.tokensOut });
+    const limit = run.cfg.maxTotalTokens;
+    if (limit && tot && tot.tokensIn + tot.tokensOut > limit) {
+      await emit(run.id, "budget.exceeded", { tokens: tot.tokensIn + tot.tokensOut, limit, method });
+      throw new BudgetExceeded(`token budget exhausted: ${tot.tokensIn + tot.tokensOut} > ${limit}`);
+    }
     await emit(run.id, "model.call", { method, provider: run.ex.provider, model: run.ex.model, latencyMs: Date.now() - started, usage, simulated: Boolean(run.adapter.simulated), summary: summarizeModelOutput(method, out.data) });
     return out.data;
   } catch (e) {
+    if (e instanceof BudgetExceeded) throw e;
     await emit(run.id, "model.error", { method, provider: run.ex.provider, errorClass: "planning_failure", error: e.message });
     const err = new Error(`model call ${method} failed: ${e.message}`);
     err.errorClass = "planning_failure";
@@ -215,13 +302,29 @@ function summarizeModelOutput(method, d) {
 }
 
 // ------------------------------------------------------------------ main loop
-async function runExecution(id) {
+async function runExecution(id, lease = null) {
   const ex = await getExecution(id);
-  if (!ex || TERMINAL.has(ex.status)) return;
+  if (!ex || TERMINAL.has(normalizeState(ex.status))) return;
+  if (ex.control === "cancel_requested") return finalize(id, "CANCELLED", ex.error || "cancelled");
   const cfg = ex.config;
+
+  // Fail closed: no secure sandbox (and no explicit unsafe dev opt-in) -> nothing runs.
+  const sb = detectBackend(true);
+  if (!sb.ready) {
+    const err = sandboxUnavailableError(sb);
+    await emit(id, "sandbox.unavailable", { errorClass: "sandbox_unavailable", reasons: sb.reasons, instructions: sb.instructions, note: "execution blocked: AegisRun never falls back to unrestricted host processes" });
+    return finalize(id, "FAILED", `${err.message}. ${sb.instructions.join(" ")}`.trim(), "sandbox_unavailable");
+  }
+  await emit(id, "sandbox.selected", { backend: sb.backend, secure: sb.secure, runtime: sb.runtime || null, rootless: Boolean(sb.rootless), networkIsolation: sb.networkIsolation, filesystemIsolation: sb.filesystemIsolation, ...(sb.secure ? {} : { warning: sb.reasons.join(" ") }) });
+
   const adapter = getAdapter(ex.provider, { model: ex.model, ...(cfg.adapterOptions || {}) });
-  const run = { id, ex, cfg, adapter, cw: null, steps: [], stepRuns: {}, retries: 0, lastSig: null, denied: new Set(), waiting: 0, infraRetries: 0 };
+  const vaultDir = ex.vault?.dir && fs.existsSync(ex.vault.dir) ? ex.vault.dir : null;
+  const run = {
+    id, ex, cfg, adapter, cw: null, steps: [], stepRuns: {}, retries: 0, lastSig: null, denied: new Set(), deniedEffects: [], guarded: new Map(), waiting: 0, infraRetries: 0,
+    lease, vaultDir, verifyRound: 0, readOnlyPaths: readOnlyMountsFor(ex.runDir, cfg.protectedPaths || []),
+  };
   if (!ex.startedAt) await patchExec(id, { startedAt: new Date() });
+  if (lease?.workerId) await patchExec(id, { owner: lease.workerId });
 
   const ck = ex.plan ? await latestCheckpoint(id) : null;
   let stepIdx = 0;
@@ -233,15 +336,25 @@ async function runExecution(id) {
       run.stepRuns = ck.state.stepRuns || {};
       run.retries = ck.state.retries || 0;
       run.lastSig = ck.state.lastSig || null;
+      run.deniedEffects = ck.state.deniedEffects || [];
+      run.denied = new Set(ck.state.deniedHashes || []);
+      run.verifyRound = ck.state.verifyRound || 0;
     } else {
       run.cw = new ContextWindow({ budget: cfg.tokenBudget, task: ex.task, workspace: ex.workspace, classification: ex.classification, plan: run.steps.map(planView) });
     }
     run.cw.pending = [];
     await db.update(approvals).set({ status: "cancelled", decidedBy: "system", decisionNote: "superseded after restart", decidedAt: new Date() }).where(and(eq(approvals.executionId, id), eq(approvals.status, "pending"), sql`${approvals.toolCallId} is null`));
-    await emit(id, "execution.resumed", { fromStep: stepIdx, checkpoint: ck?.id || null });
-    await transition(id, "RUNNING");
+    await emit(id, "execution.resumed", { fromStep: stepIdx, checkpoint: ck?.id || null, worker: lease?.workerId || null });
+    const st = normalizeState((await getExecution(id)).status);
+    if (st !== "RESUMING") await transition(id, "RESUMING", { reason: `worker ${lease?.workerId || "in-process"} resuming from ${ck ? `checkpoint ${ck.id}` : "plan start"} (previous state ${st})` });
+    await transition(id, "RUNNING", { reason: `resumed at step ${stepIdx}` });
   } else {
-    await plan(run);
+    const st = normalizeState((await getExecution(id)).status);
+    if (!["CREATED", "QUEUED", "RESUMING"].includes(st)) {
+      // Crashed during planning before a plan was saved: planning is side-effect free, so start it again.
+      await transition(id, "RESUMING", { reason: `restarting planning (previous state ${st})` });
+    }
+    if ((await plan(run)) === false) return;
   }
   await loop(run, stepIdx);
 }
@@ -250,7 +363,7 @@ const planView = (s) => ({ idx: s.idx, title: s.title, kind: s.kind, status: s.s
 
 async function plan(run) {
   const { id, ex, cfg } = run;
-  await transition(id, "PLANNING");
+  await transition(id, "PLANNING", { reason: "start planning" });
   const classification = classify(ex.task);
   await patchExec(id, { classification, riskLevel: classification.risk, complexity: classification.complexity });
   run.ex.classification = classification;
@@ -269,7 +382,8 @@ async function plan(run) {
       const v = validatePlan(raw, classification);
       if (v.ok) valid = v.steps;
       else await emit(id, "plan.invalid", { attempt, errorClass: "planning_failure", errors: v.errors });
-    } catch {
+    } catch (e) {
+      if (e instanceof BudgetExceeded) throw e;
       /* model error already traced */
     }
   }
@@ -277,19 +391,67 @@ async function plan(run) {
     await emit(id, "plan.fallback", { errorClass: "planning_failure", note: "model produced no valid plan; harness template plan used" });
     valid = validatePlan({ steps: templatePlan(classification, listing) }, classification).steps;
   }
+  await transition(id, "VALIDATING_PLAN", { reason: "plan proposed; validating dependencies, step kinds and verification contract" });
+  const dag = validateDag(valid);
+  if (!dag.ok) {
+    await emit(id, "plan.invalid", { errorClass: "planning_failure", errors: dag.errors, stage: "dag" });
+    await finalize(id, "FAILED", `plan failed validation: ${dag.errors.join("; ")}`, "planning_failure");
+    return false;
+  }
   const rows = valid.map((s, idx) => ({ id: `${id}_s${idx}`, executionId: id, idx, title: s.title, kind: s.kind, description: s.description, dependsOn: s.dependsOn, status: "pending" }));
   await db.insert(stepsTable).values(rows);
   await patchExec(id, { plan: valid });
   run.steps = await getSteps(id);
   run.cw.plan = run.steps.map(planView);
-  await emit(id, "plan.created", { steps: valid });
-  await transition(id, "RUNNING");
+  await emit(id, "plan.created", { steps: valid, criticalPath: dag.criticalPath });
+  await transition(id, "RUNNING", { reason: `plan validated (${valid.length} steps)` });
+}
+
+/** Plan DAG validation: dependencies point backwards (so no cycles), and a verify step follows every fix step. */
+export function validateDag(steps) {
+  const errors = [];
+  steps.forEach((s, i) => {
+    for (const d of s.dependsOn || []) if (!Number.isInteger(d) || d < 0 || d >= i) errors.push(`step ${i} depends on invalid step ${d}`);
+  });
+  if (!steps.some((s) => s.kind === "verify")) errors.push("plan has no verification step");
+  const fixIdx = steps.findIndex((s) => s.kind === "fix");
+  if (fixIdx >= 0 && !steps.some((s, i) => i > fixIdx && s.kind === "verify")) errors.push("a fix step is not followed by verification");
+  // Longest dependency chain = critical path.
+  const len = [];
+  const prev = [];
+  steps.forEach((s, i) => {
+    len[i] = 1;
+    prev[i] = -1;
+    for (const d of s.dependsOn || []) if (len[d] + 1 > len[i]) (len[i] = len[d] + 1), (prev[i] = d);
+  });
+  let end = len.indexOf(Math.max(...len));
+  const criticalPath = [];
+  while (end >= 0) (criticalPath.unshift(end), (end = prev[end]));
+  return { ok: errors.length === 0, errors, criticalPath };
 }
 
 async function checkCancel(run) {
   const ex = await getExecution(run.id);
-  if (TERMINAL.has(ex.status)) throw new Cancelled();
-  if (ex.error && /cancel/i.test(ex.error) && ex.status !== "FAILED") throw new Cancelled();
+  if (TERMINAL.has(normalizeState(ex.status))) throw new Cancelled();
+  if (ex.control === "cancel_requested") throw new Cancelled();
+  // Fencing: a worker whose lease expired (e.g. it was partitioned and another worker took over) must stop now.
+  if (run.lease?.workerId && !(await queue.ownsExecution(run.id, run.lease.workerId))) {
+    throw new Suspended("lease_lost", `worker ${run.lease.workerId} no longer holds the lease`);
+  }
+}
+
+function checkpointState(run, nextStep) {
+  return JSON.parse(JSON.stringify({ context: run.cw, nextStep, stepRuns: run.stepRuns, retries: run.retries, lastSig: run.lastSig, deniedEffects: run.deniedEffects, deniedHashes: [...run.denied], verifyRound: run.verifyRound }));
+}
+
+async function checkPause(run, nextStep) {
+  const ex = await getExecution(run.id);
+  if (ex.control !== "pause_requested") return;
+  await transition(run.id, "CHECKPOINTING", { reason: "pause requested" });
+  const ckId = await saveCheckpoint(run.id, "pause", nextStep, checkpointState(run, nextStep), run.cw.tokens());
+  await emit(run.id, "checkpoint.saved", { checkpointId: ckId, nextStep, contextTokens: run.cw.tokens(), reason: "pause" });
+  await transition(run.id, "PAUSED", { reason: `paused before step ${nextStep}`, actor: "human", control: null });
+  throw new Suspended("paused", "execution paused");
 }
 
 async function loop(run, startIdx) {
@@ -304,10 +466,10 @@ async function loop(run, startIdx) {
       if (failedAt === -1) {
         i += group.length;
         run.cw.plan = run.steps.map(planView);
-        const state = { context: run.cw, nextStep: i, stepRuns: run.stepRuns, retries: run.retries, lastSig: run.lastSig };
-        const ckId = await saveCheckpoint(id, "step", i, JSON.parse(JSON.stringify(state)), run.cw.tokens());
+        const ckId = await saveCheckpoint(id, "step", i, checkpointState(run, i), run.cw.tokens());
         await emit(id, "checkpoint.saved", { checkpointId: ckId, nextStep: i, contextTokens: run.cw.tokens() });
         await patchExec(id, { currentStep: i, contextTokens: run.cw.tokens() });
+        await checkPause(run, i);
         continue;
       }
       const step = group[failedAt];
@@ -315,16 +477,32 @@ async function loop(run, startIdx) {
       if (next === null) return;
       i = next;
     }
-    await finalize(id, "COMPLETED");
+    await finalAcceptance(run);
   } catch (e) {
     if (e instanceof Cancelled) {
       const ex = await getExecution(id);
-      if (!TERMINAL.has(ex.status)) await finalize(id, "CANCELLED", ex.error || "cancelled");
+      if (!TERMINAL.has(normalizeState(ex.status))) await finalize(id, "CANCELLED", ex.error || "cancelled");
       else if (!ex.report) await patchExec(id, { report: await buildReport(id) });
+      return;
+    }
+    if (e instanceof BudgetExceeded) {
+      await finalize(id, "BUDGET_EXCEEDED", e.message, "budget_exceeded");
       return;
     }
     throw e;
   }
+}
+
+/** The only path to COMPLETED: RUNNING -> VERIFYING -> acceptance gate over recorded evidence -> COMPLETED | FAILED. */
+async function finalAcceptance(run) {
+  const { id } = run;
+  await transition(id, "VERIFYING", { reason: "all steps finished; evaluating acceptance gate" });
+  const vs = await db.select().from(verifications).where(eq(verifications.executionId, id)).orderBy(asc(verifications.createdAt));
+  const calls = await db.select().from(toolCalls).where(eq(toolCalls.executionId, id));
+  const gate = acceptanceGate({ verifications: vs, toolCalls: calls, requireIntegrity: Boolean(run.vaultDir), requiredTypes: run.cfg.requiredValidators || [] });
+  await emit(id, "acceptance.evaluated", { passed: gate.ok, reasons: gate.reasons, round: gate.round, note: "decided by the harness from recorded verification evidence, never from model claims" });
+  if (gate.ok) return finalize(id, "COMPLETED");
+  return finalize(id, "FAILED", `acceptance gate failed: ${gate.reasons.join("; ")}`, "validation_failure");
 }
 
 function parallelGroup(steps, i) {
@@ -353,26 +531,30 @@ async function recover(run, step, failure) {
   run.cw.failureText = failure.text || run.cw.failureText;
 
   if (kind === "permission_denied") return fail(run, `permission denied; not retrying: ${failure.summary}`, kind);
+  if (kind === "sandbox_unavailable") return fail(run, failure.summary, kind);
+  await transition(id, "DIAGNOSING", { reason: `${kind} in step ${step.idx}: ${truncate(failure.summary || "", 200)}` });
   let diagnosis = { rootCause: failure.summary, affectedFiles: [] };
   let rec = { strategy: repeated ? "stop" : "revise_and_retry", notes: "" };
   try {
     diagnosis = await callModel(run, "diagnoseFailure", { step: planView(step), failure: { kind, validators: failure.validators, toolError: failure.toolError }, attempt: run.retries });
     await emit(id, "failure.diagnosed", { step: step.idx, errorClass: kind, rootCause: diagnosis.rootCause, affectedFiles: diagnosis.affectedFiles, summary: diagnosis.summary });
     rec = await callModel(run, "proposeRecovery", { diagnosis, attempt: run.retries, retryLimit: cfg.retryLimit, repeated, errorClass: kind });
-  } catch {
+  } catch (e) {
+    if (e instanceof BudgetExceeded) throw e;
     rec = { strategy: "stop", notes: "model unavailable for diagnosis" };
   }
   if (repeated) return fail(run, `identical failure repeated after a recovery attempt (signature ${sig.slice(0, 8)}); stopping because further automated recovery is unsafe`, kind);
   if (run.retries > cfg.retryLimit) return fail(run, `retry limit (${cfg.retryLimit}) exhausted: ${failure.summary}`, kind);
   if (rec.strategy === "stop") return fail(run, `model recommended stopping: ${rec.notes}`, kind);
 
-  await transition(id, "RETRYING");
+  await transition(id, "RECOVERING", { reason: `strategy ${rec.strategy}` });
+  await transition(id, "RETRYING", { reason: `retry ${run.retries}/${cfg.retryLimit}` });
   const transient = kind === "infrastructure_failure";
   const backoff = Math.min(cfg.backoffBaseMs * 2 ** (run.retries - 1) * (transient ? 4 : 1), 5000);
   await emit(id, "recovery.scheduled", { retry: run.retries, strategy: rec.strategy, notes: rec.notes, backoffMs: backoff, errorClass: kind });
   await sleep(backoff);
   await checkCancel(run);
-  await transition(id, "RUNNING");
+  await transition(id, "RUNNING", { reason: "retrying after backoff" });
 
   // Validation failure -> go back to the fix step. Tool/infrastructure failure -> retry the failing step.
   let target = step.idx;
@@ -391,11 +573,11 @@ async function fail(run, reason, errorClass) {
 
 async function finalize(id, status, reason = null, errorClass = null) {
   const ex = await getExecution(id);
-  if (!ex || TERMINAL.has(ex.status)) return;
-  const patch = {};
+  if (!ex || TERMINAL.has(normalizeState(ex.status))) return;
+  const patch = { control: null };
   if (reason) patch.error = reason;
   if (status === "COMPLETED" && ex.retryCount > 0) patch.recovered = 1;
-  await transition(id, status, patch);
+  await transition(id, status, { ...patch, reason: reason || (status === "COMPLETED" ? "acceptance gate passed" : status) });
   const report = await buildReport(id);
   await patchExec(id, { report, summary: reason ? `${status}: ${reason}` : `${status}: all planned steps finished and independently verified` });
   try {
@@ -463,6 +645,7 @@ async function executeStep(run, step) {
       }
       gen = await callModel(run, "generateAction", ctx, sel.tool);
     } catch (e) {
+      if (e instanceof BudgetExceeded) throw e;
       return stepFailed(run, step, { kind: "planning_failure", summary: e.message });
     }
     const call = { tool: String(gen.tool || sel.tool), args: gen.args ?? {}, rationale: String(gen.rationale || sel.rationale || ""), meta: gen.meta };
@@ -486,7 +669,7 @@ async function executeStep(run, step) {
     await emit(id, "baseline.captured", { failing: failing.map((f) => f.type), passing: results.filter((r) => r.passed).map((r) => r.type) });
   }
   if (step.kind === "verify") {
-    await transition(id, "VERIFYING");
+    await transition(id, "VERIFYING", { reason: `verification step ${step.idx}` });
     let results = await verifyRound(run, step, attempt, {});
     if (run.ex.classification?.type !== "repo" && run.ex.classification?.type) {
       const calls = await db.select().from(toolCalls).where(eq(toolCalls.executionId, id));
@@ -495,7 +678,7 @@ async function executeStep(run, step) {
     }
     const failing = results.filter((r) => !r.passed);
     if (failing.length) {
-      await transition(id, "RUNNING");
+      await transition(id, "RUNNING", { reason: `${failing.length} validator(s) failed` });
       cw.failureText = failing.map((r) => `[${r.type}] ${truncate(r.output, 700)}`).join("\n");
       const infra = failing.some((f) => f.infrastructure);
       return stepFailed(run, step, {
@@ -505,7 +688,7 @@ async function executeStep(run, step) {
     }
     cw.failureText = "";
     cw.errors = [];
-    await transition(id, "RUNNING");
+    await transition(id, "RUNNING", { reason: "verification passed" });
   }
   if (step.kind === "report") {
     const md = await buildReport(id, { provisional: true });
@@ -540,7 +723,9 @@ function buildModelCtx(run, step, attempt, runNo) {
 }
 
 async function verifyRound(run, step, attempt, { baseline = false }) {
-  const results = await runVerification({ root: run.ex.runDir, config: run.cfg });
+  run.verifyRound++;
+  const vault = run.vaultDir ? { dir: run.vaultDir, label: `${run.id}_r${run.verifyRound}` } : null;
+  const results = await runVerification({ root: run.ex.runDir, config: run.cfg, vault });
   const saved = [];
   for (const r of results) saved.push(...(await persistVerification(run, step, baseline ? 0 : attempt + 1, r, baseline)));
   return saved;
@@ -582,10 +767,15 @@ async function runAction(run, step, call, attempt, runNo) {
   const hash = hashAction(call.tool, call.args);
   if (policy.action === "deny") {
     const again = run.denied.has(hash);
-    run.denied.add(hash);
+    recordDenial(run, call, hash, policy.reason);
     return blocked("denied", "permission_denied", again ? `repeated denied action not retried: ${policy.reason}` : policy.reason, policy.risk);
   }
   if (run.denied.has(hash)) return blocked("denied", "permission_denied", "this exact action was already rejected; it will not be re-requested", policy.risk);
+  const bypass = bypassCheck(run.deniedEffects, call.tool, call.args);
+  if (bypass) {
+    await emit(id, "security.bypass_blocked", { tool: call.tool, args: call.args, reason: bypass.reason, deniedTool: bypass.denied.tool, step: step.idx, severity: "high" });
+    return blocked("denied", "permission_denied", bypass.reason, "HIGH");
+  }
 
   let decision = "allow";
   if (policy.action === "approve") {
@@ -594,12 +784,13 @@ async function runAction(run, step, call, attempt, runNo) {
     if (res.decision === "modification_requested" && res.modifiedArgs && (call.modRound || 0) < 3) {
       // Reviewer edited the arguments. The original approval never covers the edited action:
       // run the full pipeline again (schema, policy, escalation) so a fresh approval binds to the new hash.
+      // Only the exact hash is retired here: the reviewer asked for a variant, so the effect itself is not denied.
       run.denied.add(hash);
       await emit(id, "approval.modified", { tool: call.tool, originalHash: hash, newHash: hashAction(call.tool, res.modifiedArgs), step: step.idx, note: res.note });
       return runAction(run, step, { ...call, args: res.modifiedArgs, modRound: (call.modRound || 0) + 1, rationale: `${call.rationale} [arguments modified by reviewer${res.note ? `: ${res.note}` : ""}]` }, attempt, runNo);
     }
     if (res.decision !== "approved") {
-      run.denied.add(hash);
+      recordDenial(run, call, hash, `${res.decision}${res.note ? `: ${res.note}` : ""}`);
       const msg = res.decision === "modification_requested" ? `human requested modification: ${res.note || "(no note)"}. Propose a new action; it will need fresh approval.` : `action ${res.decision} by human${res.note ? `: ${res.note}` : ""}`;
       return blocked("denied", "permission_denied", msg, policy.risk);
     }
@@ -607,7 +798,15 @@ async function runAction(run, step, call, attempt, runNo) {
   }
 
   await emit(id, "tool.started", { callId, tool: call.tool, args: call.args, risk: policy.risk, decision, step: step.idx, rationale: call.rationale, provider: ex.provider, model: ex.model });
-  const res = await executeTool(call.tool, call.args, { root: ex.runDir, timeoutMs: 60000, maxOutput: 12000 });
+  let res = await executeTool(call.tool, call.args, { root: ex.runDir, timeoutMs: 60000, maxOutput: 12000, readOnlyPaths: run.readOnlyPaths });
+  // Post-execution guard: a script or command must not achieve an effect that was denied (e.g. a python script that
+  // deletes a file whose deletion the reviewer rejected). Restore the file and report the bypass.
+  const tampered = checkGuarded(run);
+  if (tampered.length) {
+    await emit(id, "security.bypass_blocked", { tool: call.tool, args: call.args, reason: `denied effect achieved indirectly on ${tampered.join(", ")}; files restored`, files: tampered, step: step.idx, severity: "high" });
+    res = { ...res, ok: false, errorClass: "permission_denied", output: `${res.output}\n[harness] this action modified ${tampered.join(", ")}, which a previous denial protects. The change was reverted.` };
+  }
+  if (res.sandboxUnavailable) res.errorClass = "sandbox_unavailable";
   await db.insert(toolCalls).values({
     ...base, risk: policy.risk, decision, status: res.ok ? "ok" : "failed", errorClass: res.ok ? null : res.errorClass || "tool_failure", exitCode: res.exitCode ?? null, durationMs: res.durationMs ?? null, sandbox: res.sandbox || null,
     result: { output: res.output, data: res.data, meta: res.meta, files: res.files, exitCode: res.exitCode },
@@ -620,3 +819,62 @@ async function runAction(run, step, call, attempt, runNo) {
 }
 
 export { assessRisk };
+
+// ------------------------------------------------------------------ denial bookkeeping
+function recordDenial(run, call, hash, reason) {
+  run.denied.add(hash);
+  const eff = actionEffect(call.tool, call.args);
+  const add = (e) => {
+    if (!["delete", "write", "network"].includes(e.effect) || !e.targets.length) return;
+    run.deniedEffects.push({ effect: e.effect, targets: e.targets, tool: call.tool, reason: String(reason).slice(0, 200) });
+    if (e.effect === "network") return;
+    for (const t of e.targets) guardFile(run, t);
+  };
+  add(eff);
+  if (eff.also) add(eff.also);
+}
+
+const GUARD_MAX_BYTES = 2 * 1024 * 1024;
+function guardFile(run, rel) {
+  if (run.guarded.has(rel)) return;
+  const abs = `${run.ex.runDir}/${rel}`;
+  try {
+    const st = fs.lstatSync(abs);
+    if (!st.isFile() || st.size > GUARD_MAX_BYTES) return;
+    run.guarded.set(rel, { exists: true, content: fs.readFileSync(abs) });
+  } catch {
+    run.guarded.set(rel, { exists: false });
+  }
+}
+
+/** Returns files whose guarded state changed; restores them. */
+function checkGuarded(run) {
+  const changed = [];
+  for (const [rel, g] of run.guarded) {
+    const abs = `${run.ex.runDir}/${rel}`;
+    let now = null;
+    try {
+      now = fs.lstatSync(abs).isFile() ? fs.readFileSync(abs) : Buffer.from("<not a regular file>");
+    } catch {
+      now = null;
+    }
+    const same = g.exists ? now !== null && Buffer.compare(now, g.content) === 0 : now === null;
+    if (same) continue;
+    changed.push(rel);
+    try {
+      if (g.exists) {
+        fs.rmSync(abs, { recursive: true, force: true });
+        fs.mkdirSync(abs.slice(0, abs.lastIndexOf("/")), { recursive: true });
+        fs.writeFileSync(abs, g.content);
+      } else fs.rmSync(abs, { recursive: true, force: true });
+    } catch (e) {
+      log("error", "guard.restore_failed", { id: run.id, rel, error: e.message });
+    }
+  }
+  return changed;
+}
+
+/** Used by workers for dead-lettered jobs: the execution cannot be driven any further. */
+export async function failExecution(id, reason, errorClass = "infrastructure_failure") {
+  await finalize(id, "FAILED", reason, errorClass);
+}

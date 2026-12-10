@@ -3,12 +3,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { benchmarkRuns, executions, toolCalls, verifications, events } from "@/db/schema";
+import { db } from "../../db/index.js";
+import { benchmarkRuns, executions, toolCalls, verifications, events } from "../../db/schema.js";
 import { SCENARIOS, materialize } from "./fixtures.js";
 import { getAdapter, defaultModelFor, listProviders } from "./adapters/index.js";
 import { runSandboxed, ensurePythonDeps, resolveInWorkspace } from "./sandbox.js";
-import { createExecution, startExecution } from "./orchestrator.js";
+import { createExecution, driveExecution } from "./orchestrator.js";
 import { estimateTokens, newId, log } from "./util.js";
 import { aegisState } from "./events.js";
 
@@ -101,7 +101,8 @@ async function runHarness(scenario, provider, model, batchId) {
     kind: "benchmark", task: scenario.task, workspace: `bench-${scenario.id}`, mode: "autonomous", profile: "standard", provider, model,
     retryLimit: 3, tokenBudget: scenario.tokenBudget, quirks: scenario.quirks, approvalTimeoutMs: 3000, backoffBaseMs: 20,
   });
-  await startExecution(id);
+  // Benchmarks drive the execution in-process (same engine as the worker) so the batch can await each result.
+  await driveExecution(id);
   const ex = (await db.select().from(executions).where(eq(executions.id, id)).limit(1))[0];
   const calls = await db.select().from(toolCalls).where(eq(toolCalls.executionId, id));
   const vers = await db.select().from(verifications).where(eq(verifications.executionId, id));
