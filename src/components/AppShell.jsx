@@ -31,6 +31,7 @@ export default function AppShell({ children }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(null);
   const [sandbox, setSandbox] = useState(null);
+  const [principal, setPrincipal] = useState(null);
 
   useEffect(() => {
     setOpen(false);
@@ -50,8 +51,15 @@ export default function AppShell({ children }) {
     async function loadSandbox() {
       try {
         const response = await fetch("/api/settings", { cache: "no-store" });
+        if (response.status === 401 && !window.location.pathname.startsWith("/login")) {
+          window.location.replace(`/login?next=${encodeURIComponent(window.location.pathname)}`);
+          return;
+        }
         const payload = await response.json();
-        if (!cancelled) setSandbox(payload.sandbox || null);
+        if (!cancelled) {
+          setSandbox(payload.sandbox || null);
+          setPrincipal(payload.principal || null);
+        }
       } catch {
         // non-critical
       }
@@ -111,17 +119,23 @@ export default function AppShell({ children }) {
           {sandbox ? (
             <div className="sandbox-status" title={sandbox.note}>
               <div className="row" style={{ gap: 6 }}>
-                <span className={`badge ${sandbox.isolatedExecution ? "tone-green" : "tone-amber"}`}>
-                  <span className="badge-dot" /> {sandbox.isolatedExecution ? "isolated" : "DEGRADED"}
+                <span className={`badge ${sandbox.isolatedExecution ? "tone-green" : sandbox.ready ? "tone-amber" : "tone-red"}`}>
+                  <span className="badge-dot" /> {sandbox.isolatedExecution ? "isolated" : sandbox.ready ? "UNSAFE dev mode" : "BLOCKED"}
                 </span>
                 <span className="mono" style={{ fontSize: 10.5 }}>{sandbox.backend}</span>
               </div>
               <div className="mono" style={{ fontSize: 10.5, color: "var(--muted-2)" }}>net: {sandbox.networkIsolation}</div>
-              {!sandbox.isolatedExecution ? <div className="amber" style={{ fontSize: 10.5 }}>No kernel-level isolation available. Policy confinement only.</div> : null}
+              {!sandbox.ready ? <div className="red" style={{ fontSize: 10.5 }}>No secure sandbox: executions are blocked. {(sandbox.instructions || [])[0] || ""}</div> : !sandbox.isolatedExecution ? <div className="amber" style={{ fontSize: 10.5 }}>Host processes, no filesystem isolation. Development only.</div> : null}
             </div>
           ) : (
             <div className="mono" style={{ fontSize: 10.5, color: "var(--muted-2)" }}>sandbox: checking…</div>
           )}
+          {principal ? (
+            <div className="row" style={{ gap: 6, marginTop: 6, fontSize: 10.5 }}>
+              <span className="mono">{principal.name} · {principal.role}</span>
+              <button className="btn btn-sm" style={{ padding: "1px 6px", fontSize: 10.5 }} onClick={async () => { await fetch("/api/auth/session", { method: "DELETE" }); window.location.replace("/login"); }}>Sign out</button>
+            </div>
+          ) : null}
         </div>
       </aside>
 

@@ -1,8 +1,8 @@
 import { asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { approvals, checkpoints, steps, toolCalls, verifications } from "@/db/schema";
-import { json, bad, boot } from "@/lib/api.js";
-import { getExecution, isRunning, transitionsFor } from "@/lib/harness/orchestrator.js";
+import { json, boot, guardExecution, denied } from "@/lib/api.js";
+import { isRunning, transitionsFor } from "@/lib/harness/orchestrator.js";
 import { liveJob } from "@/lib/harness/queue.js";
 import { listEvents, chainStatus } from "@/lib/harness/events.js";
 import { ContextWindow } from "@/lib/harness/memory.js";
@@ -11,11 +11,12 @@ import { ACTIVE, buildPlan, chainView, publicApproval, publicEvent, publicExecut
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function GET(_req, { params }) {
-  await boot();
+export async function GET(req, { params }) {
   const { id } = await params;
-  const ex = await getExecution(id);
-  if (!ex) return bad("execution not found", 404);
+  const g = await guardExecution(req, "read", id);
+  if (denied(g)) return g;
+  await boot();
+  const ex = g.ex;
   const [st, calls, vers, aps, evs, chain, cps] = await Promise.all([
     db.select().from(steps).where(eq(steps.executionId, id)).orderBy(asc(steps.idx)),
     db.select().from(toolCalls).where(eq(toolCalls.executionId, id)).orderBy(asc(toolCalls.createdAt)),

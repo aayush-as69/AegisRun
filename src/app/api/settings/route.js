@@ -1,4 +1,5 @@
-import { json } from "@/lib/api.js";
+import { json, guard, denied } from "@/lib/api.js";
+import { authConfig } from "@/lib/harness/auth.js";
 import { listProviders } from "@/lib/harness/adapters/index.js";
 import { crustdataStatus } from "@/lib/harness/integrations/crustdata.js";
 import { olostepStatus } from "@/lib/harness/integrations/olostep.js";
@@ -9,8 +10,12 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 // Never returns secret values: only whether they are configured.
-export async function GET() {
+export async function GET(req) {
+  const g = await guard(req, "read");
+  if (denied(g)) return g;
   return json({
+    principal: { id: g.principal.id, name: g.principal.name, role: g.principal.role, workspaces: g.principal.workspaces },
+    auth: authConfig(),
     providers: listProviders(),
     integrations: { crustdata: crustdataStatus(), olostep: olostepStatus(), mode: process.env.AEGIS_INTEGRATION_MODE || "auto" },
     tools: toolRegistryView(),

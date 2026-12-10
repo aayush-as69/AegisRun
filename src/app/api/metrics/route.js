@@ -1,7 +1,7 @@
 import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { events, executions, verifications } from "@/db/schema";
-import { json, boot } from "@/lib/api.js";
+import { json, boot, guard, denied } from "@/lib/api.js";
 import { dashboardMetrics, benchmarkSummary } from "@/lib/harness/metrics.js";
 import { listProviders } from "@/lib/harness/adapters/index.js";
 import { crustdataStatus } from "@/lib/harness/integrations/crustdata.js";
@@ -13,7 +13,9 @@ import { sandboxStatus } from "@/lib/harness/sandbox.js";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(req) {
+  const g = await guard(req, "read", { global: true });
+  if (denied(g)) return g;
   await boot();
   const m = await dashboardMetrics();
   const taskIds = (await db.select({ id: executions.id }).from(executions).where(eq(executions.kind, "task"))).map((r) => r.id);

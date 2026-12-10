@@ -1,12 +1,14 @@
-import { json, bad, boot } from "@/lib/api.js";
+import { json, bad, boot, guardExecution, denied } from "@/lib/api.js";
 import { cancelExecution, pauseExecution, resumeExecution } from "@/lib/harness/orchestrator.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function POST(req, { params }) {
-  await boot();
   const { id } = await params;
+  const g = await guardExecution(req, "executions:control", id);
+  if (denied(g)) return g;
+  await boot();
   const { action, reason } = await req.json().catch(() => ({}));
   const why = typeof reason === "string" ? reason.slice(0, 300) : undefined;
   if (action === "cancel") return (await cancelExecution(id, why)) ? json({ ok: true }) : bad("execution is not active", 409);

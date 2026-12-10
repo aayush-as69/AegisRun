@@ -1,7 +1,8 @@
 import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { checkpoints, events, memories } from "@/db/schema";
-import { json, bad } from "@/lib/api.js";
+import { json, bad, guard, denied } from "@/lib/api.js";
+import { inScope } from "@/lib/harness/auth.js";
 import { saveMemory, retrieveMemories } from "@/lib/harness/memory.js";
 import { WORKSPACES } from "@/lib/harness/fixtures.js";
 
@@ -9,6 +10,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(req) {
+  const g = await guard(req, "read", { global: true });
+  if (denied(g)) return g;
   const sp = new URL(req.url).searchParams;
   const workspace = sp.get("workspace");
   const query = sp.get("query");
@@ -21,14 +24,19 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
+  const g = await guard(req, "memory:write");
+  if (denied(g)) return g;
   const b = await req.json().catch(() => ({}));
   if (!WORKSPACES[b.workspace]) return bad("unknown workspace");
+  if (!inScope(g.principal, b.workspace)) return bad(`forbidden: workspace '${b.workspace}' is outside this token's scope`, 403);
   if (typeof b.content !== "string" || b.content.trim().length < 3) return bad("content required");
   const kind = ["decision", "config", "issue", "validation", "task_summary", "repo_structure"].includes(b.kind) ? b.kind : "decision";
   return json(await saveMemory({ workspace: b.workspace, kind, content: b.content.trim(), tags: ["manual"], sourceExecution: null }), 201);
 }
 
 export async function DELETE(req) {
+  const g = await guard(req, "memory:write", { global: true });
+  if (denied(g)) return g;
   const sp = new URL(req.url).searchParams;
   if (sp.get("id")) await db.delete(memories).where(eq(memories.id, sp.get("id")));
   else if (sp.get("workspace")) await db.delete(memories).where(eq(memories.workspace, sp.get("workspace")));

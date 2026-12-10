@@ -1,10 +1,13 @@
 import { subscribe, listEvents } from "@/lib/harness/events.js";
+import { guardExecution, denied } from "@/lib/api.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(req, { params }) {
   const { id } = await params;
+  const g = await guardExecution(req, "read", id);
+  if (denied(g)) return g;
   const url = new URL(req.url);
   let last = Number(url.searchParams.get("after") || req.headers.get("last-event-id") || 0);
   const enc = new TextEncoder();

@@ -24,6 +24,7 @@ export const executions = pgTable("executions", {
   status: text("status").notNull().default("CREATED"),
   control: text("control"), // pause_requested | cancel_requested
   owner: text("owner"), // worker id currently driving the execution
+  createdBy: text("created_by"), // api token id of the creator (execution ownership)
   vault: jsonb("vault"), // protected-file vault manifest summary
   riskLevel: text("risk_level").notNull().default("LOW"),
   complexity: text("complexity").notNull().default("MEDIUM"),
@@ -35,6 +36,7 @@ export const executions = pgTable("executions", {
   recovered: integer("recovered").notNull().default(0),
   tokensIn: integer("tokens_in").notNull().default(0),
   tokensOut: integer("tokens_out").notNull().default(0),
+  costUsd: doublePrecision("cost_usd"), // null = unknown (no price configured)
   contextTokens: integer("context_tokens").notNull().default(0),
   error: text("error"),
   summary: text("summary"),
@@ -124,6 +126,7 @@ export const approvals = pgTable(
     // the harness re-validates it, re-runs policy and issues a fresh approval bound to the new hash.
     modifiedArgs: jsonb("modified_args"),
     decidedBy: text("decided_by"),
+    decidedById: text("decided_by_id"),
     decisionNote: text("decision_note"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     decidedAt: timestamp("decided_at"),
@@ -233,3 +236,15 @@ export const jobs = pgTable(
   },
   (t) => [index("jobs_claim_idx").on(t.status, t.runAfter)],
 );
+
+export const apiTokens = pgTable("api_tokens", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  role: text("role").notNull(), // viewer | operator | approver | admin
+  workspaces: jsonb("workspaces").notNull().default(["*"]),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at"),
+  expiresAt: timestamp("expires_at"),
+  revokedAt: timestamp("revoked_at"),
+});

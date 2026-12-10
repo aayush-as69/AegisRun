@@ -1,18 +1,18 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { approvals, toolCalls, verifications } from "@/db/schema";
-import { bad } from "@/lib/api.js";
-import { getExecution } from "@/lib/harness/orchestrator.js";
+import { guardExecution, denied } from "@/lib/api.js";
 import { rawChain, chainStatus } from "@/lib/harness/events.js";
 import { redactDeep } from "@/lib/harness/util.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function GET(_req, { params }) {
+export async function GET(req, { params }) {
   const { id } = await params;
-  const ex = await getExecution(id);
-  if (!ex) return bad("execution not found", 404);
+  const g = await guardExecution(req, "read", id);
+  if (denied(g)) return g;
+  const ex = g.ex;
   const [chain, status, calls, vers, aps] = await Promise.all([
     rawChain(id), chainStatus(id),
     db.select().from(toolCalls).where(eq(toolCalls.executionId, id)),
