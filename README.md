@@ -51,8 +51,9 @@ drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 | API auth: hashed tokens, 4 roles, workspace scoping, ownership, rate limits | ✅ |
 | Providers: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, custom; routing, retries, circuit breakers, explicit fallbacks, cost from configured prices | ✅ contract-tested; ⚠️ not tested live (no keys) |
 | JavaScript SDK (local + remote), CLI, `aegisrun.yaml`, local repo import | ✅ |
-| Python verification (pytest, syntax, imports, pyflakes, JSON config, git diff, custom) | ✅ (other ecosystems: not yet) |
-| Git workflows (GitHub import, branches, PRs, diff viewer), MCP/plugins, context engineering, Benchmark Lab 2.0, UI redesign | ❌ not started |
+| Verification: Python, Node (npm scripts), Go run for real; Rust/Java/C wired but toolchains not in the image; tests, runner configs and `package.json` scripts sealed | ✅ / ⚠️ |
+| Git workflows: diff viewer, patch export, apply verified changes to your repo on a branch (never pushes), PR body, GitHub import | ✅ |
+| MCP/plugins, context engineering, Benchmark Lab 2.0, UI redesign | ❌ not started |
 
 ## Quick start
 
@@ -167,7 +168,8 @@ docs/              audit, lifecycle, sandbox, verification, recovery, deployment
 * No SSO/OIDC (API tokens only). Rate limiting keys unauthenticated clients by `X-Forwarded-For`, so run behind a proxy
   that sets it.
 * Recovery re-runs the interrupted step; exactly-once is not claimed ([`docs/RECOVERY_MODEL.md`](docs/RECOVERY_MODEL.md)).
-* Verification is Python-only.
+* Rust, Java and C/C++ validators exist but their toolchains are not in the published sandbox image; such checks report
+  "could not run" and the run cannot complete until you add them in a derived image.
 * Provider adapters and Crustdata/Olostep are tested against recorded request/response shapes, not live services.
 * The web/worker images and the published sandbox image were not built in the development environment (Docker Hub was
   unreachable); the sandbox tests ran against an equivalent locally assembled image. CI builds the published Dockerfile.

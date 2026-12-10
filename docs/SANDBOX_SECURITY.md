@@ -26,7 +26,7 @@ docker run --rm --name aegis-<random> --init [--runtime runsc]
   --network none --user <non-root uid:gid> --cap-drop ALL --security-opt no-new-privileges
   --read-only --ipc none --memory <m> --memory-swap <m> --cpus 1 --pids-limit 128
   --ulimit nofile=256:256 --ulimit fsize=<50 MiB>
-  --tmpfs /tmp:rw,noexec,nosuid,size=64m
+  --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=256m
   -v <run dir>:/workspace:rw
   -v <run dir>/.git:/workspace/.git:ro            # host-side git reads it
   -v <run dir>/tests:/workspace/tests:ro          # protected acceptance files
@@ -34,6 +34,13 @@ docker run --rm --name aegis-<random> --init [--runtime runsc]
 ```
 
 * The host Docker socket is never mounted into sandboxes (asserted in tests).
+* `/tmp` is executable: `go test` and similar toolchains build and run binaries there, and the workspace is writable and
+  executable anyway, so `noexec` would not add a boundary. It is `nosuid,nodev` and size-limited.
+* Network: always `none`, except the harness-owned dependency install (`verification.install`), whose command is fixed by
+  the harness, runs with lifecycle scripts disabled and no secrets in its environment. Docker cannot restrict it to the
+  package registry; restrict egress at the host or network level if that matters for your deployment.
+* Agent commands may run `npm test`/`npm run`, `node <file>`, `go build|test|vet|run|fmt`, `cargo build|test|check|clippy|fmt`
+  (always `--offline`); `npm install`, `npx`, `yarn`, `pnpm`, `go get/install`, `cargo install` are denied.
 * If the server runs as root the container still runs as uid 10001 and the run directory is handed over to that uid.
 * Timeouts and output overflow remove the container by name (`docker rm -f`), not only the client.
 * Disk: per-file size limit (`fsize`) plus a workspace quota checked after each command (`AEGIS_SANDBOX_DISK_QUOTA_MB`).

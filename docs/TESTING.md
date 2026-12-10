@@ -18,13 +18,17 @@ Exit code is non-zero on any failure. `AEGIS_TEST_VERBOSE=0` hides failure detai
 
 ## Latest result (this repository, 2026-12-11)
 
-Environment: Linux, Node 22.23, PostgreSQL 16, Docker 29.10 (runc), sandbox image built from the local Python 3.13
-runtime because Docker Hub was unreachable from the build host (the published `sandbox.Dockerfile` is what CI builds).
+Environment: Linux, Node 22.23, PostgreSQL 16, Docker 29.10 (runc), sandbox image assembled from the host's Python 3.13,
+Node 22 and Go 1.24 because Docker Hub was unreachable from the build host (the published `sandbox.Dockerfile` is what CI
+builds). The full run takes about 25 minutes, mostly real container and toolchain work.
+
+The diff viewer was also checked in a real browser (Playwright) against a completed run: sign-in, Changes tab, file
+switching, unified and side-by-side views, verification chips, and the audit badge.
 
 ```
-== unit + security: 96/96 passed, 0 failed, 0 skipped
-== integration: 34/34 passed, 0 failed, 0 skipped
-TOTAL: 130/130 passed, 0 failed, 0 skipped
+== unit + security: 111/111 passed, 0 failed, 0 skipped
+== integration: 37/37 passed, 0 failed, 0 skipped
+TOTAL: 148/148 passed, 0 failed, 0 skipped
 ```
 
 A live check against `next start` also confirmed: 401 without a token, 403 for a viewer creating an execution, 400
@@ -51,8 +55,10 @@ Also run: `npm run lint` (0 problems), `next build` (succeeds), `npm audit --omi
 | `config` | template valid; unknown/mistyped keys rejected; policies; YAML = JSON; relative workspace |
 | `snapshot` | snapshot captures edits/new/ignored files without moving HEAD or the index; byte-identical restore incl. removals; fork clone keeps original HEAD; bad ids rejected |
 | `auth` (integration) | hashed storage, revocation, expiry, 401/403, scoped 404, ownership, cookie same-origin, DB-shared rate limits, failed sign-in throttling, approver identity recorded |
-| `sdk-cli` (integration) | local directory import (secrets and node_modules skipped, source untouched), COMPLETED via gate, unfixable defect → FAILED with independent re-verification, JSONL export, CLI plan/run exit codes/status/export, usage errors |
+| `sdk-cli` (integration) | local directory import (secrets and node_modules skipped, source untouched), COMPLETED via gate, unfixable defect → FAILED with independent re-verification, JSONL export, Node project verified with its own `npm test`, git workflow on a verified run (diff, patch, PR body; apply refused for non-local), live GitHub import that correctly ends FAILED ("no functional check ran"), CLI plan/run exit codes/status/export, usage errors |
 | `checkpoints` (integration) | every step checkpoint has a snapshot; pause → rollback to an earlier checkpoint → resume → COMPLETED with restored digest; rollback refused unless PAUSED; fork resumes (not re-plans), own vault and run dir, source untouched, chains valid; fork refused while running |
+| `ecosystems` | detection for 6 ecosystems; Node validators from scripts (placeholder ignored, missing deps flagged); install plans; toolchain commands allowed but installs/downloads denied; sealed `package.json` scripts; **real** `npm test` pass/fail and a rewritten `"test": "exit 0"` still failing; installed `node_modules` reaching the snapshot; **real** `go build/vet/test`; a missing toolchain is "could not run", never a pass |
+| `gitflow` | change list and patch exclude harness files and caches; apply to source; branch + commit as the repository's own user, no tool attribution, no remote; refusals (unverified, changed-since-import, file added in source, dirty repo, not imported, bad branch name); PR body from evidence |
 | `orchestrator` (integration) | repo repair completes only via VERIFYING with gate evidence and valid chain, every transition has a reason; read-only task ends FAILED with no modification; fail-closed blocks before any tool runs; BUDGET_EXCEEDED; pause → PAUSED stays paused → resume → COMPLETED; **SIGKILL of a real worker process → another worker resumes from checkpoint → COMPLETED, same job, chain valid**; duplicate submissions; no implicit provider |
 
 ## Not covered (open)

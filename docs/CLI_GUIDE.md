@@ -13,7 +13,9 @@ aegisrun run                                    # import, plan, execute, verify;
 aegisrun run --task "Fix the failing tests" --workspace ./repo --provider openai --policy restricted
 ```
 
-* The directory is **copied** into a fresh run directory; the original is never modified. `.git`, `node_modules`,
+* `--workspace` can also be `github:owner/repo[#ref]` or `https://github.com/owner/repo` (shallow clone of a public
+  repository on the machine running the CLI). Such runs can export a patch and a PR body but cannot `apply`.
+* The directory is **copied** into a fresh run directory; the original is never modified until you run `apply`. `.git`, `node_modules`,
   virtualenvs, caches, `.env*`, keys and symlinks are not copied.
 * In a terminal, approvals are asked interactively (shows command, files, reason, effect and action hash). With `--yes`
   or without a TTY, approvals wait for `aegisrun approve <id>` from another shell, or time out and are rejected.
@@ -36,6 +38,10 @@ aegisrun run --task "Fix the failing tests" --workspace ./repo --provider openai
 | `verify <id>` | re-run verification on the workspace now against the sealed oracle (read-only check, records nothing) |
 | `replay <id> [--compare id2]` | replay the **recorded** events; no model or tool is invoked. Compare state paths and verification outcomes of two runs |
 | `export <id> [--format json\|jsonl] [--out f]` | audit export with integrity verdict |
+| `diff <id> [--stat] [--file f]` | what the execution changed relative to the original import (harness files and caches excluded) |
+| `patch <id> [--out f]` | binary-safe patch of the whole change |
+| `apply <id> [--branch name\|auto] [--commit] [--message m]` | apply a **COMPLETED** execution's change to the directory it was imported from; refuses on conflicts (a touched file changed in the source since import), unverified runs, or a dirty repo when branching; `--branch auto` creates `aegisrun/<id>`; commits use your repository's own git identity; **never pushes** |
+| `pr <id>` | pull-request title and body from recorded evidence (changed files, final verification round, gate verdict); open it yourself, e.g. `gh pr create --title … --body-file …` |
 | `benchmark --provider p [--repeats n]` | run the benchmark lab |
 
 ## Administration
@@ -73,5 +79,7 @@ protectedPaths: [acceptance/]
 Unknown keys and wrong types are errors. Policies: `read-only` = observe/strict, `approval-required` = assisted/standard,
 `restricted` = autonomous/standard (HIGH/CRITICAL still need approval), `research` = autonomous/research.
 
-Limitation: verification is Python-only today, and custom `verification.commands` are limited to the sandbox command
-allowlist (e.g. `pytest …`, `python …`). `npm test` and other ecosystems are not supported yet.
+Verification detects Python, Node, Go, Rust, Java and C/CMake projects (see `VERIFICATION_ENGINE.md`). Custom
+`verification.commands` go through the sandbox command policy (`pytest …`, `python …`, `npm test`, `npm run x`, `node x`,
+`go test|build|vet …`, `cargo test|build|check|clippy …`). Set `verification.install: true` to let the harness install
+Node dependencies first.

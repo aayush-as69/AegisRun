@@ -56,7 +56,8 @@ automated tests in this repository. "Partial" says exactly what exists. Nothing 
 | CLI (init, run, plan, status, logs, inspect, pause, resume, cancel, approve, approvals, checkpoints, rollback, fork, verify, replay, export, benchmark, worker, migrate, token) | **Done** |
 | `aegisrun.yaml` / JSON, strictly validated | **Done** |
 | Local repository import (CLI/SDK only) | **Done** |
-| GitHub import, execution branches, worktrees, commit/PR preparation, patch export, diff viewer | **Not started** |
+| GitHub import (public repos, CLI/SDK), patch export, changed-file tracking, apply to source with conflict detection, branch + commit as the user (never pushes), PR title/body from evidence, diff viewer (unified + side by side, file tree, verification chips) | **Done** |
+| Pushing branches / opening PRs on the user's behalf, git worktrees, private-repo import with credentials | **Not started** (pushing needs explicit authorization by design) |
 | Versioned tool plugin manifests, MCP integration | **Not started** |
 
 ## Release 5 — Measurable reliability
@@ -86,11 +87,21 @@ no scripted walkthrough with a real model.
 | SSO/OIDC, custom enterprise policy language, per-tenant isolation beyond workspace scoping | **Not started** |
 | Security event dashboard | **Not started** (events exist: `security.bypass_blocked`, `tool.blocked`, `sandbox.unavailable`) |
 
+## Multi-ecosystem verification (Phase 6)
+
+| Item | Status |
+|---|---|
+| Ecosystem detection; Node (npm test/lint/typecheck/build), Go (build/vet/test) validators run for real in the sandbox | **Done** |
+| Rust, Java (Maven/Gradle), C/CMake validators | **Implemented, untested** (toolchains not in the published image; a missing toolchain fails as "could not run") |
+| Sealed `package.json` scripts and test-runner configs; `_test.go` protected | **Done** |
+| Harness-owned dependency install (`npm ci --ignore-scripts`, network only for that command) | **Implemented**; not exercised against a live registry here |
+| Gate refuses executions where only structural checks ran | **Done** |
+| HTTP/API assertions, Playwright validators, per-record evidence hashes | **Not started** |
+
 ## Next steps, in priority order
 
-1. Multi-ecosystem verification plugins (npm/Jest/Vitest first; needs a Node sandbox image and allowlist entries).
-2. Git-native workflows: GitHub import, execution branches, patch/PR preparation, diff viewer.
-3. Versioned tool manifests and MCP with allowlists and credential isolation.
-4. Benchmark Lab 2.0 with real providers, ablations and variance reporting.
-5. UI rework (Command Center, Context Inspector, Security Center) and browser E2E tests.
-6. Context engineering and repository intelligence.
+1. Versioned tool manifests and MCP with allowlists and credential isolation.
+2. Benchmark Lab 2.0 with real providers, ablations and variance reporting.
+3. UI rework (Command Center, Context Inspector, Security Center) and browser E2E tests.
+4. Context engineering and repository intelligence.
+5. HTTP/Playwright validators; Rust/Java/C toolchains in an extended sandbox image.
