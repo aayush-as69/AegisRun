@@ -27,7 +27,6 @@ export function scanInjection(text) {
 export function sanitizeExternal(text, { maxChars = 6000 } = {}) {
   let s = String(text ?? "")
     .replace(/<!--[\s\S]*?-->/g, "")
-    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u200B-\u200F\u2060\uFEFF]/g, "");
   const scan = scanInjection(s);
   let removed = 0;

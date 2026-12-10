@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { SandboxError, resolveInWorkspace, runSandboxed, ensurePythonDeps, sandboxStatus } from "./sandbox.js";
+import { SandboxError, resolveInWorkspace, runSandboxed, ensurePythonDeps, sandboxStatus, DATA_DIR } from "./sandbox.js";
 import { sha256, canonical, truncate, redact } from "./util.js";
 import { crustdata } from "./integrations/crustdata.js";
 import { olostep } from "./integrations/olostep.js";
@@ -134,8 +134,17 @@ export function assessShell(command) {
 const ok = (output, extra = {}) => ({ ok: true, output: String(output), ...extra });
 const fail = (output, errorClass = "tool_failure", extra = {}) => ({ ok: false, output: String(output), errorClass, ...extra });
 
+/**
+ * Host-side git over a workspace the agent can influence. Hardened so repository content cannot make the HOST run code:
+ * no global/system config, HOME outside the workspace, and the config keys that execute programs forced off.
+ * (.git itself is mounted read-only inside the container, and file tools cannot address .git.)
+ */
+export const SAFE_GIT_ARGS = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "core.editor=true", "-c", "core.sshCommand=false", "-c", "protocol.allow=never", "-c", "safe.directory=*"];
+export const safeGitEnv = () => ({ PATH: process.env.PATH || "", HOME: SAFE_GIT_HOME, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" });
+const SAFE_GIT_HOME = path.join(DATA_DIR, "git-home");
 function git(root, args) {
-  const r = spawnSync("git", ["--no-pager", "-C", root, ...args], { encoding: "utf8", timeout: 10000, env: { PATH: process.env.PATH || "", HOME: root, GIT_CONFIG_NOSYSTEM: "1" }, maxBuffer: 1024 * 1024 });
+  fs.mkdirSync(SAFE_GIT_HOME, { recursive: true });
+  const r = spawnSync("git", ["--no-pager", ...SAFE_GIT_ARGS, "-C", root, ...args], { encoding: "utf8", timeout: 10000, env: safeGitEnv(), maxBuffer: 1024 * 1024 });
   return { exitCode: r.status ?? 1, stdout: r.stdout || "", stderr: r.stderr || "", error: r.error };
 }
 export { git as gitHost };
@@ -151,7 +160,10 @@ function sandboxResult(r, label) {
   const output = redact(`${r.stdout}${r.stderr ? (r.stdout ? "\n" : "") + r.stderr : ""}`.trim());
   const base = { exitCode: r.exitCode, sandbox: `${r.backend}${r.networkIsolated ? " (network isolated)" : ""}`, durationMs: r.durationMs };
   if (r.timedOut) return fail(`${label} timed out\n${output}`, "tool_failure", { ...base, timedOut: true });
+  if (r.sandboxUnavailable) return fail(`${label}: BLOCKED — ${r.spawnError}${r.instructions?.length ? `\nTo fix: ${r.instructions.join(" ")}` : ""}`, "infrastructure_failure", { ...base, sandboxUnavailable: true });
   if (r.spawnError) return fail(`${label}: could not start (${r.spawnError})`, "infrastructure_failure", base);
+  if (r.quotaExceeded) return fail(`${label}: workspace disk quota exceeded\n${output}`, "resource_exhausted", { ...base, quotaExceeded: true });
+  if (r.resourceExceeded) return fail(`${label}: killed by the sandbox (memory or process limit, exit ${r.exitCode})\n${output}`, "resource_exhausted", { ...base, resourceExceeded: r.resourceExceeded });
   if (r.truncated) return fail(`${label}: output limit exceeded and process was killed\n${output}`, "tool_failure", { ...base, truncated: true });
   return { ok: r.exitCode === 0, output, ...base, ...(r.exitCode === 0 ? {} : { errorClass: "tool_failure" }) };
 }
@@ -247,7 +259,7 @@ export const TOOLS = {
       const as = assessShell(a.command);
       if (as.denied) throw new SandboxError("command_blocked", as.denied);
       if (as.argv[0] === "python") await ensurePythonDeps();
-      return sandboxResult(await runSandboxed({ argv: as.argv, cwd: c.root, timeoutMs: c.timeoutMs }), a.command);
+      return sandboxResult(await runSandboxed({ argv: as.argv, cwd: c.root, timeoutMs: c.timeoutMs, readOnlyPaths: c.readOnlyPaths || [] }), a.command);
     },
   },
   git_status: {
@@ -280,7 +292,7 @@ export const TOOLS = {
       const argv = ["python", "-m", "pytest", "-q", "--tb=short", "--no-header"];
       if (a.path) argv.push(resolveInWorkspace(c.root, a.path).rel);
       if (a.keyword) argv.push("-k", a.keyword);
-      const r = sandboxResult(await runSandboxed({ argv, cwd: c.root, timeoutMs: c.timeoutMs }), "pytest");
+      const r = sandboxResult(await runSandboxed({ argv, cwd: c.root, timeoutMs: c.timeoutMs, readOnlyPaths: c.readOnlyPaths || [] }), "pytest");
       const summary = parseTestSummary(r.output);
       return { ...r, data: summary, errorClass: r.ok ? undefined : r.errorClass || "tool_failure" };
     },
@@ -294,7 +306,7 @@ export const TOOLS = {
       if (!fs.existsSync(abs)) return fail(`script not found: ${rel}`);
       const args = (a.args || []).filter((x) => !META_RE.test(x));
       await ensurePythonDeps();
-      return sandboxResult(await runSandboxed({ argv: ["python", rel, ...args], cwd: c.root, timeoutMs: c.timeoutMs }), `python ${rel}`);
+      return sandboxResult(await runSandboxed({ argv: ["python", rel, ...args], cwd: c.root, timeoutMs: c.timeoutMs, readOnlyPaths: c.readOnlyPaths || [] }), `python ${rel}`);
     },
   },
   lint: {
@@ -304,7 +316,7 @@ export const TOOLS = {
     async run(a, c) {
       await ensurePythonDeps();
       const target = a.path ? resolveInWorkspace(c.root, a.path).rel : ".";
-      return sandboxResult(await runSandboxed({ argv: ["python", "-m", "pyflakes", target], cwd: c.root, timeoutMs: c.timeoutMs }), "pyflakes");
+      return sandboxResult(await runSandboxed({ argv: ["python", "-m", "pyflakes", target], cwd: c.root, timeoutMs: c.timeoutMs, readOnlyPaths: c.readOnlyPaths || [] }), "pyflakes");
     },
   },
   format_file: {
@@ -473,4 +485,72 @@ export async function executeTool(tool, args, ctx) {
     const denied = e instanceof SandboxError;
     return { ok: false, output: redact(e.message), errorClass: denied ? "permission_denied" : e.timeout ? "tool_failure" : "infrastructure_failure", code: e.code, durationMs: Date.now() - started, sandbox: t.env };
   }
+}
+
+// ---------- denial-bypass guard ----------
+// A denied or rejected action must not be achieved through a different tool or a disguised command
+// (e.g. delete_file denied -> shell `rm`, or write_file with empty content, or `mv` away).
+
+const normRel = (p) => String(p || "").replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+$/, "") || ".";
+
+/** What an action does, independent of which tool expresses it. Pure; never executes anything. */
+export function actionEffect(tool, args = {}) {
+  const a = args || {};
+  switch (tool) {
+    case "delete_file":
+      return { effect: "delete", targets: [normRel(a.path)] };
+    case "write_file":
+      return { effect: typeof a.content === "string" && a.content.trim() === "" ? "delete" : "write", targets: [normRel(a.path)] };
+    case "edit_file":
+    case "format_file":
+      return { effect: "write", targets: [normRel(a.path)] };
+    case "run_python":
+      return { effect: "exec", targets: [normRel(a.path)] };
+    case "run_tests":
+    case "lint":
+      return { effect: "exec", targets: [] };
+    case "shell": {
+      const as = assessShell(a.command);
+      if (as.denied) return { effect: "invalid", targets: [] };
+      const [exe, ...rest] = as.argv;
+      const ops = rest.filter((x) => !x.startsWith("-")).map(normRel);
+      if (exe === "rm") return { effect: "delete", targets: ops };
+      if (exe === "mv") return { effect: "delete", targets: ops.slice(0, -1), also: { effect: "write", targets: ops.slice(-1) } };
+      if (["cp", "touch", "mkdir", "chmod"].includes(exe)) return { effect: "write", targets: exe === "cp" ? ops.slice(-1) : ops };
+      if (exe === "python") return { effect: "exec", targets: ops.slice(0, 1) };
+      return { effect: "read", targets: ops };
+    }
+    default:
+      if (TOOLS[tool]?.env === "network") return { effect: "network", targets: [String(a.url || a.domain || a.query || a.profileUrl || a.task || "")] };
+      return { effect: "read", targets: a.path ? [normRel(a.path)] : [] };
+  }
+}
+
+const overlaps = (x, y) => x === y || x === "." || y === "." || y.startsWith(x + "/") || x.startsWith(y + "/");
+// A denied write also forbids deleting the same file; a denied delete also forbids overwriting it.
+const EQUIV = { delete: ["delete", "write"], write: ["write", "delete"], network: ["network"] };
+
+/**
+ * deniedEffects: [{ effect, targets, tool, reason }] recorded when actions were denied/rejected.
+ * Returns null if allowed, or { reason, denied } if the proposed action would achieve a denied effect.
+ */
+export function bypassCheck(deniedEffects, tool, args) {
+  const effs = [];
+  const e = actionEffect(tool, args);
+  effs.push(e);
+  if (e.also) effs.push(e.also);
+  for (const d of deniedEffects || []) {
+    const kinds = EQUIV[d.effect];
+    if (!kinds) continue;
+    for (const cur of effs) {
+      if (!kinds.includes(cur.effect)) continue;
+      if (d.effect === "network") {
+        if (cur.targets.some((t) => d.targets.includes(t))) return { reason: `equivalent network request was already denied (${d.tool})`, denied: d };
+        continue;
+      }
+      const hit = cur.targets.find((t) => d.targets.some((dt) => overlaps(t, dt)));
+      if (hit) return { reason: `'${cur.effect}' on '${hit}' was already denied via ${d.tool}; the same effect through ${tool} is a denial bypass and is blocked`, denied: d };
+    }
+  }
+  return null;
 }

@@ -1,8 +1,8 @@
 // Presenter + event description tests (pure functions, no database needed).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { publicApproval, publicExecution, publicStep, publicToolCall, publicVerification, publicEvent, buildPlan, chainView } from "../src/lib/harness/present.js";
-import { describeEvent } from "../src/lib/describe.js";
+import { publicApproval, publicExecution, publicStep, publicToolCall, publicVerification, publicEvent, buildPlan, chainView } from "../../src/lib/harness/present.js";
+import { describeEvent } from "../../src/lib/describe.js";
 
 const t0 = new Date("2026-01-01T00:00:00Z");
 

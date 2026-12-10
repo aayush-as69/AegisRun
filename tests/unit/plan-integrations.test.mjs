@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classify, templatePlan, validatePlan } from "../src/lib/harness/plan.js";
-import { crustdata, crustdataMode } from "../src/lib/harness/integrations/crustdata.js";
-import { olostep } from "../src/lib/harness/integrations/olostep.js";
-import { nextMockAction } from "../src/lib/harness/adapters/mock.js";
-import { failureSignature, verifyEvidence } from "../src/lib/harness/verify.js";
+import { classify, templatePlan, validatePlan } from "../../src/lib/harness/plan.js";
+import { crustdata, crustdataMode } from "../../src/lib/harness/integrations/crustdata.js";
+import { olostep } from "../../src/lib/harness/integrations/olostep.js";
+import { nextMockAction } from "../../src/lib/harness/adapters/mock.js";
+import { failureSignature, verifyEvidence } from "../../src/lib/harness/verify.js";
 
 process.env.AEGIS_QUIET = "1";
 

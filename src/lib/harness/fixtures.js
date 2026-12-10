@@ -5,7 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { RUNS_ROOT } from "./sandbox.js";
+import { RUNS_ROOT, DATA_DIR } from "./sandbox.js";
+import { SAFE_GIT_ARGS, safeGitEnv } from "./tools.js";
 
 // ---------------------------------------------------------------- demo repository
 const DEMO_FILES = {
@@ -175,7 +176,8 @@ export const DEMO_TASKS = [
 
 // ---------------------------------------------------------------- materialization
 export function gitInit(dir) {
-  const run = (args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: { PATH: process.env.PATH || "", HOME: dir, GIT_CONFIG_NOSYSTEM: "1" } });
+  fs.mkdirSync(path.join(DATA_DIR, "git-home"), { recursive: true });
+  const run = (args) => spawnSync("git", [...SAFE_GIT_ARGS, "-C", dir, ...args], { encoding: "utf8", env: safeGitEnv() });
   run(["init", "-q"]);
   run(["add", "-A"]);
   return run(["-c", "user.name=AegisRun", "-c", "user.email=aegisrun@localhost", "commit", "-q", "-m", "initial snapshot", "--allow-empty"]);

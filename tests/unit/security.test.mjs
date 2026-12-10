@@ -3,11 +3,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { RUNS_ROOT, resolveInWorkspace, runSandboxed, detectBackend, SandboxError, ensurePythonDeps } from "../src/lib/harness/sandbox.js";
-import { TOOLS, assessShell, decide, validateArgs, hashAction, executeTool, assessRisk } from "../src/lib/harness/tools.js";
-import { redact, redactDeep } from "../src/lib/harness/util.js";
-import { scanInjection, sanitizeExternal, wrapUntrusted } from "../src/lib/harness/integrations/untrusted.js";
-import { GENESIS, computeHash, verifyChain } from "../src/lib/harness/chain.js";
+import { RUNS_ROOT, resolveInWorkspace, runSandboxed, detectBackend, SandboxError, ensurePythonDeps } from "../../src/lib/harness/sandbox.js";
+import { TOOLS, assessShell, decide, validateArgs, hashAction, executeTool, assessRisk } from "../../src/lib/harness/tools.js";
+import { redact, redactDeep } from "../../src/lib/harness/util.js";
+import { scanInjection, sanitizeExternal, wrapUntrusted } from "../../src/lib/harness/integrations/untrusted.js";
+import { GENESIS, computeHash, verifyChain } from "../../src/lib/harness/chain.js";
 
 process.env.AEGIS_QUIET = "1";
 fs.mkdirSync(RUNS_ROOT, { recursive: true });
@@ -139,7 +139,7 @@ test("sandbox: timeouts, output limits and environment scrubbing", async () => {
 
 test("sandbox: no network by default when an isolating backend is available", async (t) => {
   const info = detectBackend();
-  if (!info.docker && !info.netns) return t.skip("no network-isolating backend on this host (policy-only mode is reported as degraded)");
+  if (!info.ready || (info.backend !== "docker" && !info.netns)) return t.skip(`no network-isolating sandbox on this host: ${info.reasons.join("; ") || info.backend}`);
   const r = await runSandboxed({ argv: ["python", "-c", "import socket;socket.create_connection(('1.1.1.1',53),timeout=2)"], cwd: ws, timeoutMs: 10000 });
   assert.notEqual(r.exitCode, 0);
   assert.equal(r.networkIsolated, true);
