@@ -7,7 +7,9 @@ const maxRisk = (a, b) => ((RISK_ORDER[b] ?? 0) > (RISK_ORDER[a] ?? 0) ? b : a);
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const durationOf = (e) => (e.finishedAt && e.startedAt ? new Date(e.finishedAt).getTime() - new Date(e.startedAt).getTime() : null);
 
-export const ACTIVE = new Set(["PENDING", "PLANNING", "RUNNING", "VERIFYING", "RETRYING", "WAITING_FOR_APPROVAL"]);
+import { ACTIVE as ACTIVE_STATES } from "./state-machine.js";
+
+export const ACTIVE = new Set([...ACTIVE_STATES, "CREATED", "PENDING"]);
 
 export function publicExecution(e, extra = {}) {
   const cfg = e.config || {};

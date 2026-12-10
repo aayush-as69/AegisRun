@@ -1,23 +1,6 @@
 "use client";
 
-import {
-  Activity,
-  AlertTriangle,
-  ArrowLeft,
-  Brain,
-  CheckCircle2,
-  Clock,
-  Download,
-  FileCode2,
-  GitBranch,
-  Play,
-  Radio,
-  RefreshCcw,
-  ShieldCheck,
-  Terminal,
-  XCircle,
-  Zap,
-} from "lucide-react";
+import { Activity, AlertTriangle, ArrowLeft, Brain, CheckCircle2, Clock, Download, FileCode2, GitBranch, Play, Radio, RefreshCcw, ShieldCheck, Terminal, XCircle, Zap, Pause } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ApprovalCard from "@/components/ApprovalCard";
@@ -49,7 +32,7 @@ export default function ExecutionView({ id }) {
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("Timeline");
-  const [live, setLive] = useState({ status: "PENDING", connected: false });
+  const [live, setLive] = useState({ status: "CREATED", connected: false });
   const [streamEvents, setStreamEvents] = useState([]);
   const [elapsed, setElapsed] = useState(0);
   const [busy, setBusy] = useState("");
@@ -130,6 +113,18 @@ export default function ExecutionView({ id }) {
     }
   }
 
+  async function pause() {
+    setBusy("pause");
+    try {
+      await postJson(`/api/executions/${id}/control`, { action: "pause" });
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function resume() {
     setBusy("resume");
     try {
@@ -153,7 +148,8 @@ export default function ExecutionView({ id }) {
 
   const { execution, steps, toolCalls, verifications, approvals, checkpoints, events, audit, failures = [], context } = detail;
   const pendingApprovals = approvals.filter((approval) => approval.status === "pending");
-  const terminal = ["COMPLETED", "FAILED", "CANCELLED"].includes(execution.status);
+  const terminal = ["COMPLETED", "FAILED", "CANCELLED", "BUDGET_EXCEEDED"].includes(execution.status);
+  const paused = execution.status === "PAUSED";
   const effectiveStatus = terminal ? execution.status : live.status ?? execution.status;
   const eventsToShow = streamEvents.length > events.length ? streamEvents : events;
   const contextUtil = execution.tokenBudget ? Math.min(1, (execution.contextTokens ?? 0) / execution.tokenBudget) : 0;
@@ -185,8 +181,13 @@ export default function ExecutionView({ id }) {
           <Link href={`/api/executions/${id}/audit`} className="btn btn-sm" prefetch={false}>
             <Download size={12} /> Export audit
           </Link>
-          {!terminal && !execution.running ? (
-            <button className="btn btn-sm" onClick={resume} disabled={busy === "resume"} title="Resume from the latest checkpoint (the run is not executing in this process)">
+          {!terminal && !paused && execution.running ? (
+            <button className="btn btn-sm" onClick={pause} disabled={busy === "pause" || execution.control === "pause_requested"} title="Checkpoint and pause at the next step boundary">
+              <Pause size={12} /> {execution.control === "pause_requested" ? "Pausing at next step…" : busy === "pause" ? "Pausing…" : "Pause"}
+            </button>
+          ) : null}
+          {!terminal && (paused || (!execution.running && !execution.queued)) ? (
+            <button className="btn btn-sm" onClick={resume} disabled={busy === "resume"} title="Queue the execution; a worker resumes it from the latest checkpoint">
               <Play size={12} /> {busy === "resume" ? "Resuming…" : "Resume from checkpoint"}
             </button>
           ) : null}

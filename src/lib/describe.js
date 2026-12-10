@@ -5,6 +5,13 @@ export function describeEvent(e) {
   const p = e.payload || {};
   switch (e.type) {
     case "execution.created": return `Execution created (${p.mode} mode, ${p.provider}/${p.model})`;
+    case "vault.created": return `Acceptance oracle sealed outside the workspace (${(p.protectedFiles || []).length} protected file(s))`;
+    case "sandbox.selected": return `Sandbox: ${p.backend}${p.secure ? "" : " (UNSAFE development mode)"}, network ${p.networkIsolation}`;
+    case "sandbox.unavailable": return `Blocked: no secure sandbox (${(p.reasons || []).join("; ")})`;
+    case "acceptance.evaluated": return p.passed ? "Acceptance gate passed on recorded evidence" : `Acceptance gate failed: ${(p.reasons || []).join("; ")}`;
+    case "security.bypass_blocked": return `Denial bypass blocked: ${p.reason}`;
+    case "budget.exceeded": return `Token budget exhausted (${p.tokens} > ${p.limit})`;
+    case "execution.pause_requested": return "Pause requested; the worker pauses at the next step boundary";
     case "state.changed": return `State: ${p.from} → ${p.to}`;
     case "task.classified": return `Task classified: ${p.type}, risk ${p.risk}, complexity ${p.complexity}${p.needsCrustdata ? ", needs Crustdata" : ""}${p.needsOlostep ? ", needs Olostep" : ""}`;
     case "workspace.inspected": return `Workspace inspected (${p.entries} entries)`;

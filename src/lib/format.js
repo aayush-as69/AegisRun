@@ -49,15 +49,24 @@ export function statusTone(status) {
       return "tone-green";
     case "FAILED":
       return "tone-red";
+    case "BUDGET_EXCEEDED":
+      return "tone-red";
     case "CANCELLED":
+    case "PAUSED":
       return "tone-amber";
     case "WAITING_FOR_APPROVAL":
       return "tone-amber";
     case "RETRYING":
+    case "DIAGNOSING":
+    case "RECOVERING":
       return "tone-violet";
+    case "QUEUED":
     case "PLANNING":
+    case "VALIDATING_PLAN":
     case "RUNNING":
     case "VERIFYING":
+    case "CHECKPOINTING":
+    case "RESUMING":
       return "tone-blue";
     default:
       return "";

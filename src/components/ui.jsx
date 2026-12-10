@@ -15,7 +15,7 @@ export function Badge({ children, tone = "", dot = false, title }) {
 
 export function StateBadge({ status }) {
   const icon =
-    status === "COMPLETED" ? <CheckCircle2 size={11} /> : status === "FAILED" ? <XCircle size={11} /> : status === "WAITING_FOR_APPROVAL" ? <ShieldAlert size={11} /> : status === "RETRYING" ? <AlertTriangle size={11} /> : ["PLANNING", "RUNNING", "VERIFYING"].includes(status) ? <Loader2 size={11} className="spin" /> : <Clock size={11} />;
+    status === "COMPLETED" ? <CheckCircle2 size={11} /> : status === "FAILED" ? <XCircle size={11} /> : status === "WAITING_FOR_APPROVAL" ? <ShieldAlert size={11} /> : status === "RETRYING" ? <AlertTriangle size={11} /> : ["QUEUED", "PLANNING", "VALIDATING_PLAN", "RUNNING", "VERIFYING", "CHECKPOINTING", "RESUMING", "DIAGNOSING", "RECOVERING"].includes(status) ? <Loader2 size={11} className="spin" /> : <Clock size={11} />;
   return (
     <span className={`badge ${statusTone(status)}`}>
       {icon}

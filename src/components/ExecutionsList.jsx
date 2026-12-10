@@ -90,7 +90,7 @@ export default function ExecutionsList() {
               <Filter size={12} style={{ color: "var(--muted)" }} />
               <select className="select" style={{ width: 150 }} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
                 <option value="all">All states</option>
-                {["PENDING", "PLANNING", "RUNNING", "WAITING_FOR_APPROVAL", "RETRYING", "VERIFYING", "COMPLETED", "FAILED", "CANCELLED"].map((status) => (
+                {["CREATED", "QUEUED", "PLANNING", "RUNNING", "WAITING_FOR_APPROVAL", "DIAGNOSING", "RETRYING", "VERIFYING", "PAUSED", "COMPLETED", "FAILED", "CANCELLED", "BUDGET_EXCEEDED"].map((status) => (
                   <option key={status} value={status}>{status.replaceAll("_", " ")}</option>
                 ))}
               </select>
