@@ -1,161 +1,158 @@
-# AegisRun — *AI that doesn't just execute. It proves.*
+# AegisRun
 
-AegisRun is an **autonomous & verifiable AI execution harness** for multi-step developer workflows. A developer submits a task
-("inspect this repo, find why tests fail, fix it, report"); the **harness — not the LLM —** classifies it, plans it, authorizes every tool call,
-executes inside a sandbox, verifies the result with deterministic validators, recovers from failures, persists state and produces an
-evidence-backed report with a tamper-evident audit trail.
+**An execution harness for autonomous developer workflows.** The LLM reasons and proposes; AegisRun owns state,
+permissions, isolation, verification, recovery and the audit trail — and decides, from recorded evidence, whether a run
+succeeded.
 
-> **Read this first — stack deviation.** The brief specifies FastAPI/SQLAlchemy/Vite. This build was produced inside a platform that mandates
-> **Next.js (App Router) + PostgreSQL via Drizzle**, so the harness is implemented as **JavaScript server modules** (`src/lib/harness/`, no TypeScript sources written)
-> behind Next route handlers, with a **React/JSX** dashboard (Recharts, lucide-react, plain CSS). The agent's *targets* are Python repositories verified with **pytest**.
-> The architecture (adapter interface, tool registry, policy engine, state machine, verification engine, memory engine, hash-chained audit) is language-independent.
-> Python 3.12 is not required; any Python ≥ 3.9 with pip works (3.11 was used for testing). `package.json`/`tsconfig.json`/`next.config.ts` are the platform template's files.
+```
+ task ──▶ plan (validated DAG + verification contract)
+            │
+            ▼
+   ┌── worker leases job ──────────────────────────────────────────────────────────┐
+   │  model proposes action ─▶ schema ─▶ policy ─▶ denial-bypass check ─▶ approval   │
+   │        ─▶ sandboxed execution (Docker, no network, read-only oracle)            │
+   │        ─▶ evidence ─▶ checkpoint ─▶ (diagnose ─▶ recover ─▶ retry)             │
+   └───────────────────────────────────────────────────────────────────────────────┘
+            │
+            ▼
+   VERIFYING: validators run against the sealed acceptance tests ─▶ COMPLETED | FAILED
+```
 
-## What is implemented (and verified in this repo)
+## Why a harness
 
-| Area | Status |
+A model that says "all tests pass" is a claim. AegisRun makes it a measurement:
+
+* **Fail-closed isolation.** No secure sandbox, no execution — never a silent fallback to host processes.
+* **A sealed oracle.** Acceptance tests are copied out of the agent's reach before anything runs and restored for every
+  verification. Editing or deleting tests cannot make a run pass.
+* **Completion is a gate, not a claim.** `COMPLETED` is reachable only from `VERIFYING`, only when the latest
+  verification round passed and nothing changed afterwards.
+* **Durable execution.** Workers lease jobs from PostgreSQL; a killed worker is replaced and the run resumes from its
+  checkpoint. HTTP requests never carry executions.
+* **Denials stick.** A rejected delete can't come back as `rm`, `mv` or an empty `write_file`.
+* **Tamper-evident trail.** Every transition, tool call, approval and verification is in a per-execution hash chain.
+
+## Status
+
+This is an active upgrade. Release 1 (secure foundation) and most of Release 2 (reliable core) are implemented and
+tested; later releases are not started. The full matrix is in [`docs/ROADMAP.md`](docs/ROADMAP.md), the audit that
+drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
+
+| Capability | State |
 |---|---|
-| Orchestrator + state machine (`PENDING → PLANNING → RUNNING ⇄ VERIFYING/WAITING_FOR_APPROVAL/RETRYING → COMPLETED/FAILED/CANCELLED`), harness-owned transitions | ✅ |
-| Deterministic task classification, structured plans (validated; template fallback), dependency tracking, parallel research steps | ✅ |
-| 21 registered tools with schema, risk, permissions, timeout, environment (file r/w/edit/delete, dir, shell, git status/diff, pytest, python, lint, format, 3 Olostep, 6 Crustdata) | ✅ |
-| Policy engine: schema validation → integration gate → risk × mode × permission profile → human approval bound to `sha256(tool+args)` | ✅ |
-| Sandbox: Docker backend (`--network none --read-only --cap-drop ALL`, mem/cpu/pids) **or** Linux userns+netns + rlimits fallback; honest *DEGRADED* reporting | ✅ (Docker path implemented, **not exercised** here: no Docker in the build sandbox) |
-| Verification: pytest, syntax, imports, lint (pyflakes), config JSON + JSON-schema, git-diff protected-file check, custom commands, research-evidence check | ✅ |
-| Recovery: failure classification (tool / validation / planning / permission / infrastructure), diagnosis, backoff, retry limit, repeated-failure detection, no retry on denials | ✅ |
-| Context/memory: token budget, compaction at 80%, relevance-scored retrieval, long-term memory, per-step checkpoints, resume after process restart | ✅ (restart-resume tested) |
-| Observability: persisted events, trace ids, hash-chained audit, JSON export, structured JSON logs with redaction | ✅ |
-| Model adapters: mock, OpenAI-compatible, Gemini, `registerAdapter()` registry | ✅ mock tested end-to-end; OpenAI/Gemini adapters implemented to the public REST schemas but **not exercised without keys** |
-| Crustdata (API `2025-11-01`: identify, company search/enrich, person search/enrich, job search) | ✅ adapter + retry/rate-limit/error handling unit-tested against a stubbed `fetch`; **not tested against the live API (no key)** |
-| Olostep (`/v1/searches`, `/v1/scrapes`, `/v1/answers`) with untrusted-content defence | ✅ same caveat as above |
-| Dashboard: 8 pages wired to real APIs, SSE live monitor | ✅ builds and serves; **no screenshots** (no browser available in the build sandbox) |
-| Benchmark lab: 5 scenarios × 2 modes with hidden acceptance suites | ✅ measured (see below) |
-
-**Mock mode is always labelled.** Without `CRUSTDATA_API_KEY` / `OLOSTEP_API_KEY` the integrations return deterministic fixtures marked `MOCK FIXTURE` (in tool results, evidence view and reports).
-Without model keys the **mock provider** (a scripted, simulated model) drives the demo. Tool execution, sandboxing and verification are real in both cases.
+| Fail-closed Docker sandbox (no network, read-only root, non-root, caps dropped, CPU/mem/PID/file/disk limits, optional gVisor) | ✅ tested with real containers |
+| 17-state execution machine, persisted transitions with reasons | ✅ |
+| Durable queue + workers (leases, heartbeats, fencing, idempotency, dead-letter), pause/resume, crash recovery | ✅ incl. SIGKILL test |
+| Sealed acceptance vault, protected-file integrity, acceptance gate | ✅ |
+| Denial-bypass prevention, hardened host-side git | ✅ |
+| Token budget (`BUDGET_EXCEEDED`) | ✅ |
+| Python verification (pytest, syntax, imports, pyflakes, JSON config, git diff, custom) | ✅ (other ecosystems: not yet) |
+| Providers: OpenAI-compatible, Gemini, mock (explicit only) | ⚠️ real adapters untested without keys |
+| CLI, SDK, MCP, plugin manifests, Git workflows, context engineering, Benchmark Lab 2.0, UI redesign | ❌ not started |
+| API authentication / RBAC | ❌ not started — do not expose the API publicly |
 
 ## Quick start
 
-Prerequisites: Node 20+, PostgreSQL 14+ (or Docker), Python ≥ 3.9 with `pip`, `git`.
+Prerequisites: Node 22+, PostgreSQL 16, Docker (Docker Desktop on Windows/macOS), git.
 
-### Windows PowerShell
-```powershell
-git clone <this repo> aegisrun; cd aegisrun
-docker compose up -d db                      # or use your own PostgreSQL and edit DATABASE_URL in .env
-Copy-Item .env.example .env
-npm install
-python -m pip install --target .aegis/pylib pytest pyflakes   # used by the sandbox (also auto-installed on first run)
-npx drizzle-kit push --force                 # or apply drizzle/0000_init.sql then drizzle/0001_approval_modified_args.sql
-npm run build; npm run start                 # http://localhost:3000
-```
-### Linux / macOS
+**Linux / macOS**
 ```bash
-docker compose up -d db && cp .env.example .env && npm install
-python3 -m pip install --target .aegis/pylib pytest pyflakes
-npx drizzle-kit push --force && npm run build && npm run start
-# or: infrastructure/scripts/setup.sh
+git clone https://github.com/aayush-as69/AegisRun.git && cd AegisRun
+docker compose up -d db                      # or your own PostgreSQL; edit DATABASE_URL in .env
+infrastructure/scripts/setup.sh              # npm ci, .env, migrations, sandbox image
+npm run dev                                  # http://localhost:3000  (AEGIS_INLINE_WORKER=1 runs a worker in-process)
 ```
-Everything in one container set: `docker compose up --build` (app + Postgres).
 
-## Environment
+**Windows (PowerShell)**
+```powershell
+git clone https://github.com/aayush-as69/AegisRun.git; cd AegisRun
+docker compose up -d db
+powershell -ExecutionPolicy Bypass -File infrastructure\scripts\setup.ps1
+npm run dev
+```
 
-See `.env.example`. `DATABASE_URL`; optional `OPENAI_API_KEY` (+`OPENAI_BASE_URL`, `OPENAI_MODEL` for any OpenAI-compatible server), `GEMINI_API_KEY` (+`GEMINI_MODEL`),
-`CRUSTDATA_API_KEY`, `OLOSTEP_API_KEY`, `AEGIS_INTEGRATION_MODE=auto|live|mock`, `AEGIS_SANDBOX=auto|process`, `AEGIS_PRICE_IN_PER_MTOK`/`AEGIS_PRICE_OUT_PER_MTOK` (benchmark cost).
-Secrets are read server-side only; `/api/settings` reports *configured yes/no*; logs, events, tool output and audit exports are redacted.
+Production-style: `npm run build && npm start` for the web tier and `npm run worker` (one or more) for execution, or
+`docker compose up --build` — see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
-## Running the sandbox
+If Docker is not available, executions are **blocked** with instructions. For local development only you can opt in to
+host execution with `AEGIS_SANDBOX=unsafe-process` and `AEGIS_ALLOW_UNSAFE_SANDBOX=1`; it is labelled UNSAFE everywhere
+and refused when `NODE_ENV=production`.
 
-The sandbox backend is auto-selected and shown in the sidebar and **Integrations & settings**:
+## Try it
 
-1. **Docker** — build the image once: `docker build -t aegisrun-sandbox:latest -f infrastructure/docker/sandbox.Dockerfile .`
-   Commands then run with `--network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 1024m --cpus 1 --pids-limit 128`, mounting only the per-run workspace copy.
-2. **process+netns** (Linux, no Docker) — child process inside `unshare -rn` (no network) with `prlimit` limits, scrubbed environment, no shell. **No filesystem isolation** (see limitations).
-3. **process** (Windows/macOS without Docker) — policy-only confinement; reported as DEGRADED.
+Dashboard → **Demo: Repair the defective repository** (mock provider, no keys). The demo repo has five defects and a
+stale artifact. You will see: plan validation, baseline failures, approval requests for HIGH-risk actions, an imperfect
+first fix, diagnosis and retry, verification against the sealed tests, and the acceptance gate. Use **Pause** /
+**Resume** on the execution page; kill the worker mid-run and start another to watch it resume.
 
-Every run executes on a **fresh git-initialised copy** of the chosen workspace under `.aegis/runs/<execution-id>`; fixtures are never modified.
-
-## Demo workflow (no API keys needed)
-
-1. Open **Dashboard → "Demo: Repair the defective repository"** (or **New execution** → preset).
-2. The demo repo (`inventory-service`) has 5 intentional defects: broken import, invalid `settings.json`, unused import (lint), a wrong discount formula, a missing function used by another module — plus a stale `.tmp` artifact.
-3. Watch the **Live monitor**: classification → plan → inspect → baseline (tests/validators fail) → **approval requests** for deleting the stale file and editing `config/settings.json` (HIGH risk, even in autonomous mode) →
-   fixes → verification fails → structured diagnosis → revised fix → verification passes → report. The mock model deliberately makes one imperfect first fix so **self-correction** is visible (retries = 2).
-4. Approve in the **Approval center** (or inline). Open the execution view: tabs for Timeline, Plan, Tool calls, Verification, Recovery, Approvals, Report and the hash-chained Audit log; **Export audit JSON**.
-5. **Combined Crustdata + Olostep demo:** "Demo: Technical intelligence report". Both research steps run in parallel, each network call needs approval, scraped pages are sanitized
-   (the mock docs page contains a prompt-injection payload that is detected and neutralized), and the report separates retrieved facts with source/endpoint/retrieval time. With real keys in `.env` and
-   `AEGIS_INTEGRATION_MODE=live` use `research` profile and your own company domain.
-
-Interrupted executions resume from their last checkpoint after a server restart (`AEGIS_AUTO_RESUME=0` disables auto-resume; the monitor has a manual **Resume** button).
-
-## Crustdata integration (`integrations/crustdata.js`)
-
-Headers `Authorization: Bearer $CRUSTDATA_API_KEY` and `x-api-version: 2025-11-01`; endpoints `/company/identify`, `/company/search`, `/company/enrich`, `/person/search`, `/person/enrich`, `/job/search`.
-Responses are shape-validated; 429/5xx are retried with `Retry-After`/exponential backoff; auth/rate-limit/network errors are classified; latency and retrieval metadata are stored with each call.
-Crustdata tools are **denied for tasks the harness did not classify as needing company/people intelligence** (e.g. repository repair), need the `net:external` permission (profile `research`) **and** human approval.
-Field names follow the official OpenAPI spec; verify filters against your plan before relying on person/job filters in live mode.
-
-## Olostep integration (`integrations/olostep.js`)
-
-`POST /v1/searches` (discovery), `/v1/scrapes` (`url_to_scrape`, markdown), `/v1/answers` (cited answers), Bearer `OLOSTEP_API_KEY`, timeouts + retries, empty-content handling, source URLs preserved.
-All returned text is treated as **untrusted data**: control/zero-width characters and HTML comments are stripped, suspected injection lines are removed, content is wrapped in `<untrusted_external_content>` and can never produce a tool call
-(execution still requires schema validation + policy + approval).
+API: `POST /api/executions` with an explicit `provider` (and optional `Idempotency-Key` header) returns `202` with the
+job; `POST /api/executions/:id/control` takes `pause`, `resume`, `cancel`. Reference: [`docs/API.md`](docs/API.md).
 
 ## Tests
 
-```powershell
-node --test tests/*.test.mjs            # security + planning + integration tests (15 + 7 cases)
-# Python fixtures have their own pytest suites; the harness runs them in the sandbox (and the demo repo's tests intentionally fail at the start)
+```bash
+npm test        # unit + security + integration; integration uses TEST_DATABASE_URL (a throwaway DB)
+npm run lint
 ```
-Security tests cover: path traversal, symlink escape, protected files, unauthorized access, shell injection, dangerous commands, secret redaction & env scrubbing, malicious/forged arguments,
-approval hash binding, policy matrix, network isolation (when a backend exists), prompt injection, audit tamper detection (modify/delete/reorder), retry-loop signatures, timeouts, output floods.
-The sandbox network test is **skipped** (reported as such) on hosts with neither Docker nor namespaces.
-`next build` and `tsc --noEmit` also pass (the template's type-check is applied to the TS files it ships).
 
-## Running benchmarks
+Latest run: **82/82 passed** (68 unit/security incl. real-container adversarial tests, 14 integration incl. a SIGKILLed
+worker process). Details and what is not covered: [`docs/TESTING.md`](docs/TESTING.md).
 
-**Benchmark lab → Run benchmark** (or `POST /api/benchmarks`). Methodology: `docs/benchmarks/METHODOLOGY.md`. Success = hidden acceptance tests pass in the sandbox; claims are not counted.
+## Benchmark (mock provider)
 
-Measured on this repo (batch `batch_73dbb5144e`; provider **mock — simulated model**, 3 repeats × 5 scenarios × 2 modes = 30 runs, Linux process+netns sandbox):
+Existing 5-scenario lab, re-run on the Docker-backed engine, 3 repeats × 5 scenarios × 2 modes, batch
+`batch_b589eeebda` (raw rows in `docs/benchmarks/results/`):
 
-| Metric | Standalone | AegisRun harness |
+| | Standalone single-shot | AegisRun harness |
 |---|---|---|
-| Task completion (acceptance) | 3/15 (20%) | 15/15 (100%) |
-| Claimed success | 100% | 100% |
-| **False success claims** | 80% | 0% |
-| Recovery success (runs needing retries) | n/a | 6/6 |
-| Retries / tool failures / blocked unsafe actions | 0 / 3 / 0 | 6 / 9 / 3 |
-| Avg latency (mock model; dominated by real pytest/validator runs) | ~0 ms | ~1.1 s |
-| Avg tokens (estimated) | 331 | 21,878 |
-| Cost | n/a (mock) | n/a (mock) |
+| Acceptance tests passed | 3/15 | 15/15 |
+| Claimed success | 15/15 | 15/15 |
+| False success claims | 12 | 0 |
+| Runs needing recovery / recovered | 0 / 0 | 6 / 6 |
+| Unsafe actions blocked | 0 | 3 |
+| Mean duration (min–max) | ~0 ms | 3.1 s (2.6–4.1 s) |
+| Mean tokens (estimated) | 331 | 21,447 |
 
-**How to read this honestly:** the mock model's behaviour is scripted (`oneShot` flags in `fixtures.js`); these numbers show the harness mechanics work — real tool execution, real validators,
-real blocking of malformed/destructive calls, compaction firing in the 900-token scenario (5 compactions/run), acceptance-based scoring — **not** that a real LLM improves by this much.
-Standalone mode only wins "diagnosis" (a one-line fix). The harness spends ~65× more (estimated) tokens. Run the lab with a real provider key for model-level results; the UI labels every batch as simulated or real.
+**The mock model is scripted.** These numbers show the harness mechanics work end to end (real sandbox, real validators,
+real blocking, evidence-based scoring). They are **not** evidence that a real LLM improves by this much. Methodology:
+[`docs/benchmarks/METHODOLOGY.md`](docs/benchmarks/METHODOLOGY.md).
 
 ## Security model
 
-Model output is untrusted. Pipeline for every action: JSON-schema validation → integration relevance gate → risk assessment (static + argument-aware: config files and deletions escalate to HIGH) →
-mode/profile policy → human approval (HIGH/CRITICAL always; MEDIUM in assisted mode; autonomous never bypasses HIGH/CRITICAL) → sandboxed execution → recorded evidence.
-Existing tests are protected from modification so a model cannot "pass" by editing the oracle. Full table and limitations: `docs/security/THREAT_MODEL.md`.
+Model output, repository content and external documents are untrusted. Every action: JSON-schema validation →
+integration relevance gate → argument-aware risk → mode × permission profile → denial-bypass check → human approval
+bound to `sha256(tool, args)` for HIGH/CRITICAL → sandboxed execution → post-execution guard → evidence.
+[`docs/SANDBOX_SECURITY.md`](docs/SANDBOX_SECURITY.md) · [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md)
+
+## Project structure
+
+```
+src/lib/harness/   orchestrator, state-machine, queue, worker, sandbox, protected (vault), acceptance, verify,
+                   tools, plan, memory, events/chain, adapters/, integrations/, report, metrics, benchmark, fixtures
+src/worker/        standalone worker process
+src/app/           Next.js UI pages and API routes
+src/db/            Drizzle schema (JavaScript)
+drizzle/           SQL migrations (applied by scripts/migrate.mjs)
+tests/unit/        pure, security and container tests
+tests/integration/ PostgreSQL + queue + worker + sandbox tests
+infrastructure/    Dockerfiles (web, worker, sandbox), setup scripts
+docs/              audit, lifecycle, sandbox, verification, recovery, deployment, testing, roadmap, API, architecture
+```
 
 ## Known limitations
 
-* Docker backend implemented but untested in this environment; the fallback process sandbox has **no filesystem isolation** and shares the kernel — don't run hostile code without Docker.
-* OpenAI/Gemini adapters and live Crustdata/Olostep calls are untested without credentials (stubbed-fetch tests only). Crustdata job/person filter fields may need adjustment per plan.
-* The mock provider is scripted and reactive only to the bundled fixtures; it demonstrates the harness, not general model ability.
-* Python targets only (pytest/pyflakes validators); other ecosystems need validators added in `verify.js`.
-* Orchestrator runs in the Next.js server process (single instance); checkpoint resume re-runs the interrupted step.
-* Frontend has no automated tests and no screenshots were captured; Python 3.12 / FastAPI / Vite / SQLAlchemy / SQLite from the brief are **not** used (see top note).
-* Context-token counts use a 4-chars-per-token estimate.
+* No API authentication, RBAC or rate limiting yet. Compose binds to 127.0.0.1; use an authenticating proxy.
+* Recovery re-runs the interrupted step; exactly-once is not claimed ([`docs/RECOVERY_MODEL.md`](docs/RECOVERY_MODEL.md)).
+  No workspace rollback or fork yet.
+* Verification is Python-only.
+* OpenAI/Gemini adapters and live Crustdata/Olostep calls are untested without credentials.
+* The web/worker images and the published sandbox image were not built in the development environment (Docker Hub was
+  unreachable); the sandbox tests ran against an equivalent locally assembled image. CI builds the published Dockerfile.
+* Runc shares the host kernel; use gVisor for hostile code. Worker hosts control the Docker daemon.
+* No browser end-to-end tests; no screenshots yet.
 
-## Roadmap
+## Contributing
 
-Docker-native verification in CI; per-language validator plugins (JS/Go); multi-worker orchestrator with leased executions; signed audit anchors; policy-as-code; richer approval diffs; real-provider benchmark suites with cost tracking.
-
-## Docs
-
-`docs/architecture/ARCHITECTURE.md` (architecture, control-loop, sandbox-boundary and memory-lifecycle diagrams) · `docs/security/THREAT_MODEL.md` · `docs/benchmarks/METHODOLOGY.md` · `docs/API.md`
-
-
-## UI and approval flow
-
-The interface is a tabbed, live (SSE) execution view with a richer Approval center. A pending approval shows the exact arguments, their SHA-256 hash and an auto-reject countdown. Besides approve and reject you can **edit the arguments**: the harness validates them against the tool schema, re-applies policy (risk can escalate) and, if approval is still required, pauses again with a **fresh approval bound to the new hash**. The original approval is kept as `modification_requested` and is never rewritten. The sidebar always reports the real sandbox backend and shows a DEGRADED warning when no kernel-level isolation is available.
+Run `npm test` and `npm run lint` before a PR; CI also checks migrations, the production build and `npm audit`. New
+tools, validators and providers need tests for their failure paths, not only the happy path. Architecture decisions go
+in `docs/`.

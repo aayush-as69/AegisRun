@@ -68,14 +68,15 @@ flowchart LR
   W -.->|sanitized, wrapped as data, never parsed into tool calls| M
   X -->|argv, no shell, scrubbed env| S
   subgraph S[Isolation boundary]
-    D[Docker: --network none, read-only rootfs, cap-drop ALL, mem/cpu/pids limits]
-    N[Fallback: userns+netns (unshare -rn) + prlimit]
+    D[Docker per command: --network none, read-only rootfs, non-root, cap-drop ALL, mem/cpu/pids/fsize limits, .git + tests read-only]
+    N[No secure backend: BLOCKED. Dev-only opt-in: unsafe host process]
   end
   S --> WS[(Per-run workspace copy)]
 ```
 
-The active backend is shown in the UI sidebar and **Integrations & settings**. If neither Docker nor namespaces are available the harness reports
-*DEGRADED: policy-only isolation* — it never claims Docker isolation it does not have.
+The active backend is shown in the UI sidebar and **Integrations & settings**. Without a secure backend nothing runs:
+executions fail with `sandbox_unavailable` and setup instructions (see `docs/SANDBOX_SECURITY.md`). Executions are driven
+by workers that lease jobs from PostgreSQL, not by the web server (see `docs/EXECUTION_LIFECYCLE.md`).
 
 ## Context & memory lifecycle
 

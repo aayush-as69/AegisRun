@@ -18,16 +18,19 @@
 | 10 | Audit tampering | Per-execution SHA-256 hash chain; `verifyChain` detects modification, deletion, reordering; integrity shown in UI/export/report | chain test |
 | 11 | Retry exhaustion / infinite loops | Retry limit, per-step action cap, consecutive-failure cap, identical-failure signature stop, exponential backoff, no retry for permission denials | signature test + demo |
 | 12 | Resource exhaustion | Per-tool timeouts, kill of the whole process group, output cap that kills the process, `prlimit` (address space, CPU, file size, fds) / Docker memory-cpu-pids | sandbox limits test |
-| 13 | Test-oracle tampering ("make tests pass by editing tests") | Writes to `tests/`, `test_*.py`, `conftest.py` denied; `git_diff` verifier fails if protected files changed; benchmark acceptance tests are hidden | policy test |
+| 13 | Test-oracle tampering ("make tests pass by editing tests") | Writes to protected paths denied; protected files mounted read-only; oracle vaulted outside the workspace and restored for every verification; `protected_integrity` validator; acceptance gate | vault + container tests |
+| 14 | Denial bypass (rejected delete retried as `rm`/`mv`/empty write, or via a script) | effect-based pre-check; post-execution restore of protected targets | bypass tests |
+| 15 | Host code execution via planted git config | hardened host git; `.git` read-only in sandbox | git escape test |
 
 ## Known limitations (honest)
 
-* **Without Docker**, the fallback backend is a *process* sandbox: network is cut by a Linux network namespace and resources by rlimits, but a malicious
-  Python script can still **read files the OS user can read** (no filesystem isolation) and shares the kernel. Use the Docker backend for untrusted code.
-  On Windows/macOS without Docker only tool-policy confinement is applied (reported as DEGRADED).
-* `git_status`/`git_diff` run host-side with fixed argv (read-only subcommands).
+* **Without Docker nothing runs** (fail-closed). The explicit dev-only `unsafe-process` mode has no filesystem isolation:
+  a script can read files the OS user can read. It is refused in production.
+* Runc containers share the host kernel; use gVisor (`AEGIS_SANDBOX_RUNTIME=runsc`) for hostile code. Workers control the Docker daemon.
+* `git_status`/`git_diff` run host-side with hardened config (no global/system config, fsmonitor/hooks/pager disabled) and `.git` is read-only in containers.
+* No API authentication or RBAC yet.
 * Pattern-based injection detection is a mitigation, not a proof; the real defence is that external text can never directly trigger execution.
 * Redaction is pattern-based; unusual secret formats may slip through.
-* The in-process orchestrator runs in the Next.js server process; checkpoints allow resume after restart, but a crash mid-tool-call re-runs that step.
+* Workers resume from the latest step checkpoint after a crash; the interrupted step re-runs (no exactly-once claim).
 * The mock provider is deterministic and scripted; mock benchmark numbers are not evidence of real-LLM performance.
 * CRITICAL-risk tools (deployments, destructive DB ops) are modelled in policy but no such tool is exposed.

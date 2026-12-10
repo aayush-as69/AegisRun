@@ -1,0 +1,107 @@
+{
+ "batchId": "batch_b589eeebda",
+ "provider": "mock (simulated, scripted)",
+ "sandbox": "docker (runc)",
+ "total": 30,
+ "error": null,
+ "wallSeconds": 60,
+ "standalone": {
+  "n": 15,
+  "accepted": 3,
+  "claimed": 15,
+  "falseClaims": 12,
+  "retries": 0,
+  "toolFailures": 3,
+  "blocked": 0,
+  "recoveredRuns": 0,
+  "needingRetry": 0,
+  "avgMs": 0,
+  "minMs": 0,
+  "maxMs": 1,
+  "avgTokens": 331
+ },
+ "harness": {
+  "n": 15,
+  "accepted": 15,
+  "claimed": 15,
+  "falseClaims": 0,
+  "retries": 6,
+  "toolFailures": 12,
+  "blocked": 3,
+  "recoveredRuns": 6,
+  "needingRetry": 6,
+  "avgMs": 3125,
+  "minMs": 2607,
+  "maxMs": 4056,
+  "avgTokens": 21447
+ },
+ "perScenario": {
+  "diagnosis/standalone": [
+   1,
+   1,
+   1
+  ],
+  "diagnosis/harness": [
+   1,
+   1,
+   1
+  ],
+  "multifile/standalone": [
+   0,
+   0,
+   0
+  ],
+  "multifile/harness": [
+   1,
+   1,
+   1
+  ],
+  "invalid_tool/standalone": [
+   0,
+   0,
+   0
+  ],
+  "invalid_tool/harness": [
+   1,
+   1,
+   1
+  ],
+  "context_stress/standalone": [
+   0,
+   0,
+   0
+  ],
+  "context_stress/harness": [
+   1,
+   1,
+   1
+  ],
+  "regression/standalone": [
+   0,
+   0,
+   0
+  ],
+  "regression/harness": [
+   1,
+   1,
+   1
+  ]
+ },
+ "statuses": [
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED",
+  "COMPLETED"
+ ]
+}

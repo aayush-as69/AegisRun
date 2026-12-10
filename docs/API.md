@@ -9,10 +9,10 @@ All endpoints are JSON unless noted. No endpoint ever returns API keys or other 
 | GET | `/api/workspaces` | Authorized workspaces and demo task presets. |
 | GET | `/api/settings` | Providers (configured yes/no), integrations, tool registry, profiles, sandbox status, retry policy. |
 | GET | `/api/executions?kind=task` | List executions. |
-| POST | `/api/executions` | Create **and start** an execution. Body below. Returns `{id, execution:{id}}` (201). |
+| POST | `/api/executions` | Create an execution and enqueue it for a worker. `provider` is required. Optional `Idempotency-Key` header (a repeat returns the original execution, 200). Returns `{id, execution:{id}, job:{id,status,duplicate}}` (202). |
 | GET | `/api/executions/:id` | Full trace: execution, steps, toolCalls, verifications, approvals, events, chain integrity, checkpoints, context snapshot. |
 | GET | `/api/executions/:id/stream` | **Server-Sent Events**. Replays persisted events, then streams live ones. `?after=<seq>` or `Last-Event-ID` resumes. Closes after `execution.finished`. |
-| POST | `/api/executions/:id/control` | `{"action":"cancel"}` or `{"action":"resume"}` (resume from latest checkpoint). |
+| POST | `/api/executions/:id/control` | `{"action":"pause"\|"resume"\|"cancel","reason":""}`. Pause checkpoints at the next step boundary; resume re-queues from the latest checkpoint. |
 | GET | `/api/executions/:id/audit` | Downloadable JSON audit export: hash-chained events + integrity verdict. |
 | GET | `/api/approvals?status=pending` | Approval requests with the exact bound action. |
 | POST | `/api/approvals/:id` | `{"decision":"approve"\|"reject"\|"modify"\|"cancel","note":"","modifiedArgs":{...}}`. Decisions are immutable (409 if already decided). `modify` with `modifiedArgs` is schema-validated, must differ from the original, and yields a fresh approval bound to the new hash. |
@@ -50,5 +50,5 @@ All endpoints are JSON unless noted. No endpoint ever returns API keys or other 
 
 ## State machine
 
-`PENDING → PLANNING → RUNNING ⇄ WAITING_FOR_APPROVAL / VERIFYING / RETRYING → COMPLETED | FAILED | CANCELLED`.
+See `docs/EXECUTION_LIFECYCLE.md`: `CREATED → QUEUED → PLANNING → VALIDATING_PLAN → RUNNING ⇄ WAITING_FOR_APPROVAL / VERIFYING / DIAGNOSING → RECOVERING → RETRYING / CHECKPOINTING → PAUSED → RESUMING`, terminal `COMPLETED | FAILED | CANCELLED | BUDGET_EXCEEDED`. COMPLETED only from VERIFYING. `GET /api/executions/:id` includes `transitions` (from, to, reason, actor, at).
 Only `orchestrator.js#transition()` mutates state; illegal transitions throw.
