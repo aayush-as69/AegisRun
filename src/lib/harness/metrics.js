@@ -1,7 +1,7 @@
 // Aggregations for the dashboard and benchmark lab. Everything is computed from persisted records.
 import { desc, eq, inArray, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { approvals, benchmarkRuns, events, executions, toolCalls, verifications } from "@/db/schema";
+import { db } from "../../db/index.js";
+import { approvals, benchmarkRuns, events, executions, toolCalls, verifications } from "../../db/schema.js";
 import { SCENARIOS } from "./fixtures.js";
 import { benchmarkState } from "./benchmark.js";
 

@@ -21,12 +21,15 @@ export const executions = pgTable("executions", {
   profile: text("profile").notNull().default("standard"),
   provider: text("provider").notNull().default("mock"),
   model: text("model").notNull().default("aegis-mock-1"),
-  status: text("status").notNull().default("PENDING"),
+  status: text("status").notNull().default("CREATED"),
+  control: text("control"), // pause_requested | cancel_requested
+  owner: text("owner"), // worker id currently driving the execution
+  vault: jsonb("vault"), // protected-file vault manifest summary
   riskLevel: text("risk_level").notNull().default("LOW"),
   complexity: text("complexity").notNull().default("MEDIUM"),
-  classification: jsonb("classification").$type<Record<string, unknown>>(),
-  plan: jsonb("plan").$type<unknown[]>(),
-  config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
+  classification: jsonb("classification"),
+  plan: jsonb("plan"),
+  config: jsonb("config").notNull().default({}),
   currentStep: integer("current_step").notNull().default(0),
   retryCount: integer("retry_count").notNull().default(0),
   recovered: integer("recovered").notNull().default(0),
@@ -50,10 +53,10 @@ export const steps = pgTable(
     title: text("title").notNull(),
     kind: text("kind").notNull(),
     description: text("description").notNull().default(""),
-    dependsOn: jsonb("depends_on").$type<number[]>().notNull().default([]),
+    dependsOn: jsonb("depends_on").notNull().default([]),
     status: text("status").notNull().default("pending"),
     attempts: integer("attempts").notNull().default(0),
-    result: jsonb("result").$type<Record<string, unknown>>(),
+    result: jsonb("result"),
     startedAt: timestamp("started_at"),
     finishedAt: timestamp("finished_at"),
   },
@@ -67,9 +70,9 @@ export const toolCalls = pgTable(
     executionId: text("execution_id").notNull(),
     stepId: text("step_id"),
     tool: text("tool").notNull(),
-    args: jsonb("args").$type<Record<string, unknown>>().notNull().default({}),
+    args: jsonb("args").notNull().default({}),
     rationale: text("rationale").notNull().default(""),
-    meta: jsonb("meta").$type<Record<string, unknown>>(),
+    meta: jsonb("meta"),
     risk: text("risk").notNull().default("LOW"),
     decision: text("decision").notNull().default("allow"), // allow | approved | denied | invalid
     status: text("status").notNull().default("pending"), // pending | ok | failed | blocked
@@ -78,7 +81,7 @@ export const toolCalls = pgTable(
     durationMs: integer("duration_ms"),
     attempt: integer("attempt").notNull().default(0),
     sandbox: text("sandbox"),
-    result: jsonb("result").$type<Record<string, unknown>>(),
+    result: jsonb("result"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("tool_calls_exec_idx").on(t.executionId)],
@@ -109,17 +112,17 @@ export const approvals = pgTable(
     executionId: text("execution_id").notNull(),
     toolCallId: text("tool_call_id"),
     tool: text("tool").notNull(),
-    args: jsonb("args").$type<Record<string, unknown>>().notNull().default({}),
+    args: jsonb("args").notNull().default({}),
     actionHash: text("action_hash").notNull(),
     risk: text("risk").notNull(),
     reason: text("reason").notNull().default(""),
-    files: jsonb("files").$type<string[]>().notNull().default([]),
+    files: jsonb("files").notNull().default([]),
     command: text("command"),
     consequences: text("consequences").notNull().default(""),
     status: text("status").notNull().default("pending"), // pending | approved | rejected | modification_requested | cancelled
     // When the reviewer edits the arguments, the edited action is NOT covered by this approval:
     // the harness re-validates it, re-runs policy and issues a fresh approval bound to the new hash.
-    modifiedArgs: jsonb("modified_args").$type<Record<string, unknown>>(),
+    modifiedArgs: jsonb("modified_args"),
     decidedBy: text("decided_by"),
     decisionNote: text("decision_note"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -137,7 +140,7 @@ export const events = pgTable(
     seq: integer("seq").notNull(),
     traceId: text("trace_id").notNull(),
     type: text("type").notNull(),
-    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    payload: jsonb("payload").notNull().default({}),
     prevHash: text("prev_hash").notNull(),
     hash: text("hash").notNull(),
     ts: timestamp("ts").notNull().defaultNow(),
@@ -150,7 +153,7 @@ export const memories = pgTable("memories", {
   workspace: text("workspace").notNull(),
   kind: text("kind").notNull(), // task_summary | repo_structure | issue | validation | decision | config
   content: text("content").notNull(),
-  tags: jsonb("tags").$type<string[]>().notNull().default([]),
+  tags: jsonb("tags").notNull().default([]),
   sourceExecution: text("source_execution"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -163,7 +166,7 @@ export const checkpoints = pgTable(
     kind: text("kind").notNull(), // step | compaction | approval
     stepIdx: integer("step_idx").notNull().default(0),
     tokenCount: integer("token_count").notNull().default(0),
-    state: jsonb("state").$type<Record<string, unknown>>().notNull().default({}),
+    state: jsonb("state").notNull().default({}),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("checkpoints_exec_idx").on(t.executionId)],
@@ -189,6 +192,44 @@ export const benchmarkRuns = pgTable("benchmark_runs", {
   tokens: integer("tokens").notNull().default(0),
   costUsd: doublePrecision("cost_usd"),
   executionId: text("execution_id"),
-  details: jsonb("details").$type<Record<string, unknown>>().notNull().default({}),
+  details: jsonb("details").notNull().default({}),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+// Every state change with its reason (the events table also records it, hash-chained).
+export const stateTransitions = pgTable(
+  "state_transitions",
+  {
+    id: serial("id").primaryKey(),
+    executionId: text("execution_id").notNull(),
+    fromState: text("from_state").notNull(),
+    toState: text("to_state").notNull(),
+    reason: text("reason").notNull().default(""),
+    actor: text("actor").notNull().default("harness"),
+    at: timestamp("at").notNull().defaultNow(),
+  },
+  (t) => [index("state_transitions_exec_idx").on(t.executionId, t.id)],
+);
+
+// Durable execution queue. Workers lease jobs; a lease that is not renewed by heartbeat expires and the job is
+// reclaimed by another worker, which resumes the execution from its latest checkpoint.
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: text("id").primaryKey(),
+    executionId: text("execution_id").notNull(),
+    kind: text("kind").notNull().default("run"),
+    status: text("status").notNull().default("queued"), // queued | leased | done | dead | cancelled
+    idempotencyKey: text("idempotency_key").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    leaseOwner: text("lease_owner"),
+    leaseExpiresAt: timestamp("lease_expires_at"),
+    heartbeatAt: timestamp("heartbeat_at"),
+    runAfter: timestamp("run_after").notNull().defaultNow(),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    finishedAt: timestamp("finished_at"),
+  },
+  (t) => [index("jobs_claim_idx").on(t.status, t.runAfter)],
+);

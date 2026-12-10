@@ -1,7 +1,7 @@
 // Context & memory engine: token budgeting, compaction, relevance-scored retrieval, long-term memory, checkpoints.
 import { and, desc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { checkpoints, memories } from "@/db/schema";
+import { db } from "../../db/index.js";
+import { checkpoints, memories } from "../../db/schema.js";
 import { estimateTokens, newId, truncate } from "./util.js";
 
 const trimArgs = (args) => {

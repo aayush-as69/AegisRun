@@ -1,8 +1,8 @@
 // Append-only, hash-chained execution events + in-process pub/sub for live streaming (SSE).
 import { EventEmitter } from "node:events";
 import { desc, eq, asc } from "drizzle-orm";
-import { db } from "@/db";
-import { events } from "@/db/schema";
+import { db } from "../../db/index.js";
+import { events } from "../../db/schema.js";
 import { redactDeep, log } from "./util.js";
 import { GENESIS, computeHash, verifyChain } from "./chain.js";
 

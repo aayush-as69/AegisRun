@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { asc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { approvals, events, executions, steps, toolCalls, verifications } from "@/db/schema";
+import { db } from "../../db/index.js";
+import { approvals, events, executions, steps, toolCalls, verifications } from "../../db/schema.js";
 import { gitHost } from "./tools.js";
 import { chainStatus } from "./events.js";
 import { truncate } from "./util.js";
