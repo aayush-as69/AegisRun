@@ -34,8 +34,9 @@ A model that says "all tests pass" is a claim. AegisRun makes it a measurement:
 
 ## Status
 
-This is an active upgrade. Release 1 (secure foundation) and most of Release 2 (reliable core) are implemented and
-tested; later releases are not started. The full matrix is in [`docs/ROADMAP.md`](docs/ROADMAP.md), the audit that
+This is an active upgrade. Releases 1–2 (secure foundation, reliable core), the provider layer, API security, and the
+SDK/CLI are implemented and tested; Git workflows, MCP/plugins, context engineering, Benchmark Lab 2.0 and the UI
+redesign are not started. The full matrix is in [`docs/ROADMAP.md`](docs/ROADMAP.md), the audit that
 drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 
 | Capability | State |
@@ -46,10 +47,12 @@ drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 | Sealed acceptance vault, protected-file integrity, acceptance gate | ✅ |
 | Denial-bypass prevention, hardened host-side git | ✅ |
 | Token budget (`BUDGET_EXCEEDED`) | ✅ |
+| Workspace snapshot per checkpoint, rollback (paused runs), fork from any checkpoint | ✅ |
+| API auth: hashed tokens, 4 roles, workspace scoping, ownership, rate limits | ✅ |
+| Providers: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, custom; routing, retries, circuit breakers, explicit fallbacks, cost from configured prices | ✅ contract-tested; ⚠️ not tested live (no keys) |
+| JavaScript SDK (local + remote), CLI, `aegisrun.yaml`, local repo import | ✅ |
 | Python verification (pytest, syntax, imports, pyflakes, JSON config, git diff, custom) | ✅ (other ecosystems: not yet) |
-| Providers: OpenAI-compatible, Gemini, mock (explicit only) | ⚠️ real adapters untested without keys |
-| CLI, SDK, MCP, plugin manifests, Git workflows, context engineering, Benchmark Lab 2.0, UI redesign | ❌ not started |
-| API authentication / RBAC | ❌ not started — do not expose the API publicly |
+| Git workflows (GitHub import, branches, PRs, diff viewer), MCP/plugins, context engineering, Benchmark Lab 2.0, UI redesign | ❌ not started |
 
 ## Quick start
 
@@ -59,8 +62,8 @@ Prerequisites: Node 22+, PostgreSQL 16, Docker (Docker Desktop on Windows/macOS)
 ```bash
 git clone https://github.com/aayush-as69/AegisRun.git && cd AegisRun
 docker compose up -d db                      # or your own PostgreSQL; edit DATABASE_URL in .env
-infrastructure/scripts/setup.sh              # npm ci, .env, migrations, sandbox image
-npm run dev                                  # http://localhost:3000  (AEGIS_INLINE_WORKER=1 runs a worker in-process)
+infrastructure/scripts/setup.sh              # npm ci, .env, migrations, sandbox image, first admin token (printed once)
+npm run dev                                  # http://localhost:3000 → sign in with the token
 ```
 
 **Windows (PowerShell)**
@@ -69,6 +72,21 @@ git clone https://github.com/aayush-as69/AegisRun.git; cd AegisRun
 docker compose up -d db
 powershell -ExecutionPolicy Bypass -File infrastructure\scripts\setup.ps1
 npm run dev
+```
+
+**From the command line, no server needed**
+```bash
+npm run aegisrun -- run --task "Fix the failing tests" --workspace ./my-python-repo --provider openai --policy restricted
+```
+The directory is copied (never modified), run in the sandbox, verified against its own sealed tests, and the exit code
+is 0 only if the acceptance gate passed. See [`docs/CLI_GUIDE.md`](docs/CLI_GUIDE.md) and [`docs/SDK_GUIDE.md`](docs/SDK_GUIDE.md).
+
+```js
+import { AegisRun } from "aegisrun";
+const harness = new AegisRun({ provider: "openai", policy: "restricted" });
+const run = await harness.run({ task: "Diagnose and repair the failing tests", workspace: "./repository",
+                                verification: { required: ["pytest"] }, onApproval: (a) => "approve" });
+console.log(run.status, run.acceptance);
 ```
 
 Production-style: `npm run build && npm start` for the web tier and `npm run worker` (one or more) for execution, or
@@ -85,8 +103,10 @@ stale artifact. You will see: plan validation, baseline failures, approval reque
 first fix, diagnosis and retry, verification against the sealed tests, and the acceptance gate. Use **Pause** /
 **Resume** on the execution page; kill the worker mid-run and start another to watch it resume.
 
-API: `POST /api/executions` with an explicit `provider` (and optional `Idempotency-Key` header) returns `202` with the
-job; `POST /api/executions/:id/control` takes `pause`, `resume`, `cancel`. Reference: [`docs/API.md`](docs/API.md).
+API: every route except `/api/health` needs a token (`Authorization: Bearer aeg_…` or the session cookie from
+`/login`). `POST /api/executions` with an explicit `provider` (and optional `Idempotency-Key` header) returns `202`;
+`POST /api/executions/:id/control` takes `pause`, `resume`, `cancel`, `rollback`; `POST /api/executions/:id/fork`
+continues from a checkpoint. Reference: [`docs/API.md`](docs/API.md).
 
 ## Tests
 
@@ -95,8 +115,8 @@ npm test        # unit + security + integration; integration uses TEST_DATABASE_
 npm run lint
 ```
 
-Latest run: **82/82 passed** (68 unit/security incl. real-container adversarial tests, 14 integration incl. a SIGKILLed
-worker process). Details and what is not covered: [`docs/TESTING.md`](docs/TESTING.md).
+Latest run: **130/130 passed** (96 unit/security incl. real-container adversarial tests and provider contract tests,
+34 integration incl. a SIGKILLed worker process, auth, SDK/CLI, rollback and fork). Details and what is not covered: [`docs/TESTING.md`](docs/TESTING.md).
 
 ## Benchmark (mock provider)
 
@@ -136,16 +156,19 @@ drizzle/           SQL migrations (applied by scripts/migrate.mjs)
 tests/unit/        pure, security and container tests
 tests/integration/ PostgreSQL + queue + worker + sandbox tests
 infrastructure/    Dockerfiles (web, worker, sandbox), setup scripts
-docs/              audit, lifecycle, sandbox, verification, recovery, deployment, testing, roadmap, API, architecture
+src/sdk/           JavaScript SDK and aegisrun.yaml config
+bin/aegisrun.js    CLI
+docs/              audit, lifecycle, sandbox, verification, recovery, deployment, testing, roadmap, API, CLI, SDK,
+                   model adapters, architecture
 ```
 
 ## Known limitations
 
-* No API authentication, RBAC or rate limiting yet. Compose binds to 127.0.0.1; use an authenticating proxy.
+* No SSO/OIDC (API tokens only). Rate limiting keys unauthenticated clients by `X-Forwarded-For`, so run behind a proxy
+  that sets it.
 * Recovery re-runs the interrupted step; exactly-once is not claimed ([`docs/RECOVERY_MODEL.md`](docs/RECOVERY_MODEL.md)).
-  No workspace rollback or fork yet.
 * Verification is Python-only.
-* OpenAI/Gemini adapters and live Crustdata/Olostep calls are untested without credentials.
+* Provider adapters and Crustdata/Olostep are tested against recorded request/response shapes, not live services.
 * The web/worker images and the published sandbox image were not built in the development environment (Docker Hub was
   unreachable); the sandbox tests ran against an equivalent locally assembled image. CI builds the published Dockerfile.
 * Runc shares the host kernel; use gVisor for hostile code. Worker hosts control the Docker daemon.

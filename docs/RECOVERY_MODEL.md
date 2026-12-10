@@ -34,7 +34,29 @@ Recovery restarts **the interrupted step**. Anything that step did before the cr
   tool set performs non-idempotent external writes. Any future tool with non-idempotent side effects must be declared as
   such and require reconciliation or approval before a retry (planned with the tool plugin manifest, see ROADMAP.md).
 
+## Checkpoints, rollback and fork
+
+Every step checkpoint (and pause checkpoint) stores a **workspace snapshot**: a git commit of the whole working tree
+(ignored files included) built from a private index and kept under `refs/aegis/checkpoints/…`. `HEAD` and the real index
+never move, so the git-diff validator still compares against the original import (`src/lib/harness/snapshot.js`).
+
+* **Rollback** (`rollbackExecution`, CLI `rollback`, API `control {action: "rollback"}`): only for PAUSED executions.
+  The workspace is made byte-identical to the snapshot (files rewritten, extra files removed), later steps are reset to
+  pending, a `rollback` checkpoint copy becomes the resume point, and `workspace.restored` records the digest.
+* **Fork** (`forkExecution`, CLI `fork`, API `POST /fork`): from a finished or PAUSED execution. The new execution gets
+  its own run directory (the original import as `HEAD`, the snapshot as the working tree), a copy of the **original**
+  acceptance vault, the plan and context up to the checkpoint, its own audit chain, and optionally another provider.
+  Approvals are never copied. It starts in `RESUMING`, not `PLANNING`, and earlier steps are not re-executed.
+
+Tested in `tests/unit/snapshot.test.mjs` and `tests/integration/checkpoints.test.mjs`.
+
+## Provider failures
+
+Retries with backoff and `Retry-After`, per-provider circuit breakers and explicit fallback chains, all visible in the
+trace (`MODEL_ADAPTER_GUIDE.md`). A provider outage with no fallback fails the model call; it is never replaced by the
+simulated provider.
+
 ## Not yet implemented
 
-Workspace snapshots per checkpoint, selective step rollback, restoring a workspace to a checkpoint, forking an execution
-from a checkpoint, provider fallback/circuit breakers. See `ROADMAP.md`.
+Fine-grained rollback inside a step, automatic rollback as a recovery strategy, oscillation detection beyond repeated
+failure signatures.

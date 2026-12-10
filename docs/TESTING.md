@@ -22,10 +22,14 @@ Environment: Linux, Node 22.23, PostgreSQL 16, Docker 29.10 (runc), sandbox imag
 runtime because Docker Hub was unreachable from the build host (the published `sandbox.Dockerfile` is what CI builds).
 
 ```
-== unit + security: 68/68 passed, 0 failed, 0 skipped
-== integration: 14/14 passed, 0 failed, 0 skipped
-TOTAL: 82/82 passed, 0 failed, 0 skipped
+== unit + security: 96/96 passed, 0 failed, 0 skipped
+== integration: 34/34 passed, 0 failed, 0 skipped
+TOTAL: 130/130 passed, 0 failed, 0 skipped
 ```
+
+A live check against `next start` also confirmed: 401 without a token, 403 for a viewer creating an execution, 400
+without an explicit provider, an `Idempotency-Key` repeat returning the same execution, the inline worker driving it,
+and the session cookie being HttpOnly + SameSite=Strict.
 
 Also run: `npm run lint` (0 problems), `next build` (succeeds), `npm audit --omit=dev --audit-level=high` (0 vulnerabilities),
 `node scripts/migrate.mjs --check` on a migrated database (nothing pending).
@@ -42,9 +46,17 @@ Also run: `npm run lint` (0 problems), `next build` (succeeds), `npm audit --omi
 | `security` (original, kept) | traversal, protected paths, shell injection, dangerous commands, redaction, forged arguments, approval hash binding, policy matrix, prompt injection, audit tamper detection, failure signatures |
 | `plan-integrations`, `ui-presenters` (original, kept) | classification, plan validation, integration adapters against stubbed fetch, presenters |
 | `queue` (integration) | idempotent enqueue, one live job per execution, concurrent claims never collide, fenced heartbeat/complete, expired lease reclaim + old owner fenced out, dead-letter, release without burning an attempt |
+| `auth-policy` | role × permission matrix, workspace scope (admin included), operator ownership, separation of duties, credential extraction, auth cannot be disabled in production |
+| `providers` | request shape and parsing for OpenAI, Anthropic, Gemini, OpenRouter, Ollama, custom; error classification; Retry-After; retry events; explicit fallback; no mock fallback; outage without fallback fails; circuit breaker open/half-open and fast-skip; per-role routing; unconfigured providers rejected; cost only from configured prices |
+| `config` | template valid; unknown/mistyped keys rejected; policies; YAML = JSON; relative workspace |
+| `snapshot` | snapshot captures edits/new/ignored files without moving HEAD or the index; byte-identical restore incl. removals; fork clone keeps original HEAD; bad ids rejected |
+| `auth` (integration) | hashed storage, revocation, expiry, 401/403, scoped 404, ownership, cookie same-origin, DB-shared rate limits, failed sign-in throttling, approver identity recorded |
+| `sdk-cli` (integration) | local directory import (secrets and node_modules skipped, source untouched), COMPLETED via gate, unfixable defect → FAILED with independent re-verification, JSONL export, CLI plan/run exit codes/status/export, usage errors |
+| `checkpoints` (integration) | every step checkpoint has a snapshot; pause → rollback to an earlier checkpoint → resume → COMPLETED with restored digest; rollback refused unless PAUSED; fork resumes (not re-plans), own vault and run dir, source untouched, chains valid; fork refused while running |
 | `orchestrator` (integration) | repo repair completes only via VERIFYING with gate evidence and valid chain, every transition has a reason; read-only task ends FAILED with no modification; fail-closed blocks before any tool runs; BUDGET_EXCEEDED; pause → PAUSED stays paused → resume → COMPLETED; **SIGKILL of a real worker process → another worker resumes from checkpoint → COMPLETED, same job, chain valid**; duplicate submissions; no implicit provider |
 
 ## Not covered (open)
 
-Browser end-to-end tests, live OpenAI/Gemini/Crustdata/Olostep contract tests (no credentials), migration down-paths,
-benchmark reproducibility tests, chaos tests beyond worker crash and lease loss.
+Browser end-to-end tests, live provider tests (no credentials; adapters are tested against recorded request/response
+shapes only), the web API routes through an HTTP test harness (the shared guard is tested directly, plus one manual
+live check), migration down-paths, benchmark reproducibility tests, chaos tests beyond worker crash and lease loss.

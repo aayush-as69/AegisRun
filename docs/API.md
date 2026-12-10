@@ -2,6 +2,30 @@
 
 All endpoints are JSON unless noted. No endpoint ever returns API keys or other secrets.
 
+## Authentication
+
+Every endpoint except `GET /api/health` requires a token: `Authorization: Bearer aeg_…`, or the `aegis_session` cookie
+set by `POST /api/auth/session` (HttpOnly, SameSite=Strict, 12 h; cookie-authenticated writes must be same-origin).
+Create tokens with `aegisrun token create` or `POST /api/tokens` (admin).
+
+| Role | Can |
+|---|---|
+| viewer | read everything in its workspaces |
+| operator | viewer + create executions, pause/resume/cancel/rollback **its own**, fork, run benchmarks, write memory |
+| approver | viewer + decide approvals (not on executions it created when `AEGIS_APPROVAL_SEPARATION=1`) |
+| admin | everything, any execution, tokens, integration probes |
+
+Tokens may be limited to workspaces; executions outside the scope return `404`. Aggregate endpoints (metrics,
+benchmarks, memory, integrations) need a token scoped to `*`. Errors: `401` (missing/invalid/expired/revoked token),
+`403` (role, scope or ownership), `429` with `Retry-After` (per-token read/write limits; per-client failed sign-ins).
+
+| Method | Path | Description |
+|---|---|---|
+| GET / POST / DELETE | `/api/auth/session` | who am I / exchange `{token}` for the session cookie / sign out |
+| GET / POST / DELETE | `/api/tokens` | admin: list / create `{name, role, workspaces?, expiresInDays?}` (secret returned once) / revoke `?id=` |
+| POST | `/api/executions/:id/fork` | `{checkpointId?, provider?, model?}` → new execution continuing from that checkpoint (202) |
+
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/health` | Liveness + database check. |
@@ -12,7 +36,7 @@ All endpoints are JSON unless noted. No endpoint ever returns API keys or other 
 | POST | `/api/executions` | Create an execution and enqueue it for a worker. `provider` is required. Optional `Idempotency-Key` header (a repeat returns the original execution, 200). Returns `{id, execution:{id}, job:{id,status,duplicate}}` (202). |
 | GET | `/api/executions/:id` | Full trace: execution, steps, toolCalls, verifications, approvals, events, chain integrity, checkpoints, context snapshot. |
 | GET | `/api/executions/:id/stream` | **Server-Sent Events**. Replays persisted events, then streams live ones. `?after=<seq>` or `Last-Event-ID` resumes. Closes after `execution.finished`. |
-| POST | `/api/executions/:id/control` | `{"action":"pause"\|"resume"\|"cancel","reason":""}`. Pause checkpoints at the next step boundary; resume re-queues from the latest checkpoint. |
+| POST | `/api/executions/:id/control` | `{"action":"pause"\|"resume"\|"cancel"\|"rollback","reason":"","checkpointId":""}`. Pause checkpoints at the next step boundary; resume re-queues from the latest checkpoint; rollback (PAUSED only) restores the workspace to a checkpoint. |
 | GET | `/api/executions/:id/audit` | Downloadable JSON audit export: hash-chained events + integrity verdict. |
 | GET | `/api/approvals?status=pending` | Approval requests with the exact bound action. |
 | POST | `/api/approvals/:id` | `{"decision":"approve"\|"reject"\|"modify"\|"cancel","note":"","modifiedArgs":{...}}`. Decisions are immutable (409 if already decided). `modify` with `modifiedArgs` is schema-validated, must differ from the original, and yields a fresh approval bound to the new hash. |

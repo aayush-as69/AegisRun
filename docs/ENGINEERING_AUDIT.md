@@ -45,7 +45,7 @@ hash-chain tamper detection, repeated-failure signatures, mock-provider reactivi
 | S6 | Medium | **Silent mock default.** `POST /api/executions` and `createExecution` defaulted to the mock provider when none was given. | `api/executions/route.js`, `orchestrator.js` | **Fixed**: provider is required; mock only when named explicitly. |
 | S7 | Low | Dangling symlinks were not rejected (writing through one creates a file at its target); `.npmrc`, `.pypirc`, `.netrc`, `*.p12` were readable. | `sandbox.js resolveInWorkspace` | **Fixed** + tests. |
 | S8 | Low | Container user came only from the image; no `--user`, `--ipc none`, `--memory-swap`, file-size/nofile ulimits, `noexec` tmpfs. | `sandbox.js` | **Fixed** (`buildDockerArgs`, unit-tested flag set; container test checks uid ≠ 0). |
-| S9 | High | **No authentication, authorization, RBAC, tenant isolation or rate limiting** on any API route. Anyone who can reach the port can start executions and decide approvals. | all routes | **Open** (Phase 9). Deploy behind an authenticating proxy; compose binds ports to 127.0.0.1. |
+| S9 | High | **No authentication, authorization, RBAC, tenant isolation or rate limiting** on any API route. Anyone who can reach the port can start executions and decide approvals. | all routes | **Fixed**: hashed API tokens (bearer or HttpOnly SameSite=Strict cookie with same-origin check), four roles, workspace scoping (out-of-scope = 404), execution ownership, optional separation of duties, per-token and failed-login rate limits in PostgreSQL, approver identity recorded. Not done: SSO/OIDC, per-tenant databases. |
 | S10 | Medium | Worker hosts control the Docker daemon (socket or `DOCKER_HOST`). A container escape on such a host is a host compromise. | deployment | **Open / documented** — use rootless Docker or gVisor (`AEGIS_SANDBOX_RUNTIME=runsc`, supported and fail-closed when missing). |
 | S11 | Low | Secret redaction is pattern-based. | `util.js` | Open (documented). |
 
@@ -62,7 +62,8 @@ hash-chain tamper detection, repeated-failure signatures, mock-provider reactivi
 | R7 | Documented test command `node --test tests/` fails on Node 22 (directory argument). | **Fixed**: `npm test` (`scripts/run-tests.mjs`). |
 | R8 | Migration journal listed only `0000`; setup used `drizzle-kit push --force` (can drop columns). | **Fixed**: `scripts/migrate.mjs` applies `drizzle/*.sql` once each with checksums; `--check` for CI. |
 | R9 | Resume after a crash re-runs the interrupted step. Non-idempotent tools inside it may run twice. | **Open / documented** in `RECOVERY_MODEL.md`. Approval-gated actions are re-approved after a restart (pending approvals are cancelled on resume). |
-| R10 | Checkpoints are coarse (per step). Workspace snapshots per checkpoint, rollback and fork are not implemented. | **Open** (Release 2 remainder). |
+| R10 | Checkpoints are coarse (per step). Workspace snapshots per checkpoint, rollback and fork are not implemented. | **Fixed**: git-object snapshots per checkpoint, rollback of PAUSED executions, fork from any checkpoint. |
+| R11 | Timestamps mixed DB-server-local `now()` defaults with Node-written values in each process's local zone (`timestamp without time zone`), so times disagreed whenever timezones differed (found in a live check: 5½ h skew). | **Fixed**: UTC parser for type 1114, UTC input serialisation, `TimeZone=UTC` per session. Rows written before this fix may be offset by the old server timezone. |
 
 ## 5. Performance
 
@@ -76,7 +77,7 @@ hash-chain tamper detection, repeated-failure signatures, mock-provider reactivi
 * Harness modules imported the database through the `@/` alias, so they could not run in plain Node (worker/CLI/tests). **Fixed** (relative imports inside `src/lib/harness`).
 * Verification is Python-only. **Open.**
 * Context accounting uses a 4-characters-per-token estimate. **Open.**
-* No CLI or SDK; only the web API. **Open.**
+* No CLI or SDK; only the web API. **Fixed** (SDK with local and remote transports, CLI on the SDK).
 
 ## 7. Test coverage
 

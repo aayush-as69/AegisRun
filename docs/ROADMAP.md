@@ -32,26 +32,32 @@ automated tests in this repository. "Partial" says exactly what exists. Nothing 
 | Protected acceptance tests outside the writable workspace | **Done** | vault + snapshot |
 | Token budget → BUDGET_EXCEEDED | **Done** | |
 | Plan DAG validation + critical path | **Partial** | validation and critical path computed; execution still walks steps in order with parallel research groups; no conditional branches, dynamic replanning or selective re-execution |
-| Checkpoint contents per spec (workspace snapshot ref, approvals, resource use) | **Partial** | checkpoints hold context, next step, retries, denials, verify round; no workspace snapshots |
-| Rollback, workspace restore, fork from checkpoint | **Not started** | |
-| Failure classification / recovery strategies / loop detection | **Partial** | 8 classes, backoff, repeated-signature stop, no retry on denials; no provider switching, rollback strategy or oscillation detection |
+| Checkpoint contents per spec (workspace snapshot ref, approvals, resource use) | **Partial** | context, next step, retries, denials, verify round, workspace snapshot; approvals and resource use are in the DB/events, not in the checkpoint document |
+| Rollback, workspace restore, fork from checkpoint | **Done** | git-object snapshot per checkpoint; rollback of PAUSED runs; fork with own vault/run dir/chain |
+| Failure classification / recovery strategies / loop detection | **Partial** | 9 classes incl. provider_failure, backoff, repeated-signature stop, no retry on denials, provider fallback; no automatic rollback strategy or oscillation detection |
 | Non-idempotent side-effect reconciliation | **Partial** | documented; no current tool has non-idempotent external writes |
 
 ## Release 3 — Model and context intelligence
 
 | Item | Status |
 |---|---|
-| Providers: OpenAI-compatible, Gemini, mock (explicit only) | **Partial** — existed before; untested without keys |
-| Anthropic, Ollama, OpenRouter, custom endpoints, capability registry, routing per task, fallback, circuit breakers, health checks, cost tracking | **Not started** (OpenRouter/Ollama work through the OpenAI-compatible adapter by base URL, untested) |
+| Providers: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, custom OpenAI-compatible, mock (explicit only) | **Done** (contract-tested against recorded shapes; not tested live — no keys) |
+| Capability listing, per-role routing, explicit fallbacks, circuit breakers, retries + Retry-After, cost tracking from configured prices, provider failures in the trace | **Done** |
+| Live provider health probes, automatic context-window/pricing discovery, streaming | **Not started** (prices/windows are configuration by design) |
 | Context layers, provider-aware token accounting, hierarchical summaries, provenance | **Not started** (existing compaction kept) |
 | Repository intelligence (index, symbols, dependency map, diff awareness) | **Not started** |
 | Context Inspector UI | **Not started** |
 
 ## Release 4 — Developer ecosystem
 
-Versioned tool plugin manifests, MCP integration, Git-native workflows (import, branches, worktrees, PR prep, diff viewer),
-JavaScript SDK, CLI, `aegisrun.yaml`: **not started.** The worker engine is now usable from plain Node (no `@/` aliases,
-no Next.js dependency), which is the prerequisite for the CLI and SDK.
+| Item | Status |
+|---|---|
+| JavaScript SDK (local + remote transports) | **Done** |
+| CLI (init, run, plan, status, logs, inspect, pause, resume, cancel, approve, approvals, checkpoints, rollback, fork, verify, replay, export, benchmark, worker, migrate, token) | **Done** |
+| `aegisrun.yaml` / JSON, strictly validated | **Done** |
+| Local repository import (CLI/SDK only) | **Done** |
+| GitHub import, execution branches, worktrees, commit/PR preparation, patch export, diff viewer | **Not started** |
+| Versioned tool plugin manifests, MCP integration | **Not started** |
 
 ## Release 5 — Measurable reliability
 
@@ -70,12 +76,21 @@ images, compose, health checks, migrations, backup procedure; images not built h
 Flagship demo scenario: **partial** — repair scenario and "cannot be completed safely" scenario run as integration tests;
 no scripted walkthrough with a real model.
 
+## Security and governance (Phase 9)
+
+| Item | Status |
+|---|---|
+| Token auth, RBAC (viewer/operator/approver/admin), workspace scoping, execution ownership, separation of duties, rate limiting, approver identity | **Done** |
+| Action-bound approval hashes, approval expiry | **Done** (pre-existing, kept) |
+| Named execution policies (read-only, approval-required, restricted, research) | **Done** (CLI/SDK/config) |
+| SSO/OIDC, custom enterprise policy language, per-tenant isolation beyond workspace scoping | **Not started** |
+| Security event dashboard | **Not started** (events exist: `security.bypass_blocked`, `tool.blocked`, `sandbox.unavailable`) |
+
 ## Next steps, in priority order
 
-1. API authentication, RBAC, per-workspace authorization, rate limiting (security gap S9).
-2. Workspace snapshots in checkpoints → rollback, restore, fork.
-3. Provider layer: Anthropic + capability registry + fallback/circuit breaker + cost tracking, with contract tests.
-4. CLI + SDK on the worker engine; `aegisrun.yaml`.
-5. Multi-ecosystem verification plugins (npm/Jest/Vitest first).
-6. Benchmark Lab 2.0 with real providers and variance reporting.
-7. UI rework (Command Center, Context Inspector, Security Center).
+1. Multi-ecosystem verification plugins (npm/Jest/Vitest first; needs a Node sandbox image and allowlist entries).
+2. Git-native workflows: GitHub import, execution branches, patch/PR preparation, diff viewer.
+3. Versioned tool manifests and MCP with allowlists and credential isolation.
+4. Benchmark Lab 2.0 with real providers, ablations and variance reporting.
+5. UI rework (Command Center, Context Inspector, Security Center) and browser E2E tests.
+6. Context engineering and repository intelligence.

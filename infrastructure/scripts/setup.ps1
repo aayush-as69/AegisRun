@@ -15,4 +15,9 @@ if ($LASTEXITCODE -eq 0) {
 } else {
   Write-Warning "Docker is not reachable. Executions will be BLOCKED until a secure sandbox is available. Start Docker Desktop and re-run."
 }
+$active = (node bin/aegisrun.js token list --json | ConvertFrom-Json) | Where-Object { -not $_.revokedAt }
+if (-not $active) {
+  Write-Host "Creating the first admin token (shown once):"
+  node bin/aegisrun.js token create --name admin --role admin
+}
 Write-Host "Done. Start: npm run dev  (AEGIS_INLINE_WORKER=1)  or  npm run build; npm start  plus  npm run worker"
