@@ -1,24 +1,50 @@
-# AegisRun: app + PostgreSQL. Optional: docker compose --profile sandbox build sandbox  (builds the isolation image)
+# AegisRun local / single-host deployment.
+#   docker build -t aegisrun-sandbox:latest -f infrastructure/docker/sandbox.Dockerfile .
+#   docker compose up --build
+# Control plane: web (UI + API). Execution plane: worker(s) + per-command sandbox containers. State: PostgreSQL.
 services:
   db:
     image: postgres:16
-    environment: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: app_db }
-    ports: ["5432:5432"]
+    environment: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}", POSTGRES_DB: app_db }
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 3s, retries: 20 }
-  app:
-    build: { context: ., dockerfile: infrastructure/docker/app.Dockerfile }
+
+  web:
+    build: { context: ., dockerfile: infrastructure/docker/app.Dockerfile, target: web }
     depends_on: { db: { condition: service_healthy } }
-    environment:
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/app_db
-      CRUSTDATA_API_KEY: ${CRUSTDATA_API_KEY:-}
-      OLOSTEP_API_KEY: ${OLOSTEP_API_KEY:-}
+    environment: &appenv
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/app_db
+      AEGIS_INLINE_WORKER: "0"
+      AEGIS_DATA_DIR: ${AEGIS_DATA_DIR:-/srv/aegisrun}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CRUSTDATA_API_KEY: ${CRUSTDATA_API_KEY:-}
+      OLOSTEP_API_KEY: ${OLOSTEP_API_KEY:-}
       AEGIS_INTEGRATION_MODE: ${AEGIS_INTEGRATION_MODE:-auto}
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
+    # web creates run directories and vaults; the worker executes them. Both see the same data dir at the same path.
+    volumes: ["${AEGIS_DATA_DIR:-/srv/aegisrun}:${AEGIS_DATA_DIR:-/srv/aegisrun}"]
+
+  worker:
+    build: { context: ., dockerfile: infrastructure/docker/app.Dockerfile, target: worker }
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      <<: *appenv
+      AEGIS_SANDBOX: auto
+      AEGIS_SANDBOX_IMAGE: aegisrun-sandbox:latest
+      AEGIS_WORKER_CONCURRENCY: "2"
+    # Sandbox containers bind-mount run directories by HOST path, so the data dir has the same absolute path on the
+    # host and in this container. The Docker socket gives this worker (not the sandboxes) control of the daemon:
+    # treat worker hosts as privileged, and prefer a rootless daemon (set DOCKER_HOST instead of mounting the socket).
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - "${AEGIS_DATA_DIR:-/srv/aegisrun}:${AEGIS_DATA_DIR:-/srv/aegisrun}"
+    stop_grace_period: 15s
+
   sandbox:
     profiles: ["sandbox"]
     build: { context: ., dockerfile: infrastructure/docker/sandbox.Dockerfile }
     image: aegisrun-sandbox:latest
+
 volumes: { pgdata: {} }
