@@ -852,3 +852,30 @@ a {
 .diff-del {
   color: var(--red);
 }
+
+/* ---------- diff viewer ---------- */
+.diff-container { container-type: inline-size; }
+.diff-layout { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 12px; align-items: start; }
+/* The changes panel shares the page with the live-activity column: stack when the panel itself is narrow. */
+@container (max-width: 900px) {
+  .diff-layout { grid-template-columns: minmax(0, 1fr); }
+  .diff-files { max-height: 180px; overflow: auto; }
+}
+.diff-files { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.diff-file { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; width: 100%; padding: 7px 9px; background: transparent; border: 0; border-bottom: 1px solid var(--line-soft); color: var(--text); text-align: left; cursor: pointer; font-size: 11.5px; }
+.diff-file:hover { background: var(--panel-2); }
+.diff-file.active { background: var(--accent-soft); }
+.diff-file:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.diff-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-body { border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 70vh; background: var(--bg-soft); }
+.diff-table { width: 100%; border-collapse: collapse; font-size: 11.5px; line-height: 1.55; }
+.diff-split { table-layout: fixed; min-width: 760px; }
+.diff-split .diff-ln { width: 44px; }
+.diff-ln { width: 44px; padding: 0 8px; text-align: right; color: var(--muted-2); user-select: none; border-right: 1px solid var(--line-soft); vertical-align: top; }
+/* Code keeps its shape: long lines scroll horizontally instead of wrapping mid-token. */
+.diff-code { padding: 0 10px; white-space: pre; }
+.diff-split .diff-code { overflow: hidden; text-overflow: clip; }
+.diff-add, tr.diff-add td { background: rgba(58, 214, 164, 0.12); }
+.diff-del, tr.diff-del td { background: rgba(255, 96, 112, 0.12); }
+.diff-empty { background: var(--panel); }
+.diff-hunk td { padding: 3px 10px; color: var(--cyan); background: var(--panel-2); }

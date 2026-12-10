@@ -54,7 +54,7 @@ export async function POST(req) {
   }
   try {
     const id = await createExecution({ createdBy: g.principal.id, task: b.task.trim(), workspace: b.workspace, mode: b.mode, profile: b.profile, provider, model: b.model || undefined, retryLimit: b.retryLimit, tokenBudget: b.tokenBudget, verifyCommands,
-      maxTotalTokens: b.maxTotalTokens, fallbacks: Array.isArray(b.fallbacks) ? b.fallbacks : undefined, routing: b.routing && typeof b.routing === "object" ? b.routing : undefined, requiredValidators: Array.isArray(b.requiredValidators) ? b.requiredValidators : [], protectedPaths: Array.isArray(b.protectedPaths) ? b.protectedPaths : [],
+      maxTotalTokens: b.maxTotalTokens, install: b.install === true, verifyTimeoutMs: Number.isFinite(b.verifyTimeoutMs) ? b.verifyTimeoutMs : undefined, fallbacks: Array.isArray(b.fallbacks) ? b.fallbacks : undefined, routing: b.routing && typeof b.routing === "object" ? b.routing : undefined, requiredValidators: Array.isArray(b.requiredValidators) ? b.requiredValidators : [], protectedPaths: Array.isArray(b.protectedPaths) ? b.protectedPaths : [],
       approvalTimeoutMs: Number.isFinite(b.approvalTimeoutMs) ? Math.min(Math.max(b.approvalTimeoutMs, 10_000), 24 * 3600_000) : undefined, quirks: provider === "mock" && b.malformedFirst ? ["malformed_first_calls"] : undefined });
     const idem = req.headers.get("idempotency-key");
     const { job, duplicate } = await submitExecution(id, { idempotencyKey: idem ? `api:${g.principal.id}:${idem.slice(0, 200)}` : undefined });

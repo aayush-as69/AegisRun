@@ -18,6 +18,12 @@ const HELP = `aegisrun <command> [options]
   logs <id> [--follow]         event timeline (from the hash-chained log)
   inspect <id>                 transitions with reasons, acceptance verdict, latest verification round
   pause <id> | resume <id> | cancel <id>
+  diff <id> [--stat] [--file f]   what the execution changed relative to the original import
+  patch <id> [--out f]         binary-safe patch of the change
+  apply <id> [--branch name|auto] [--commit] [--message m]
+                               apply a COMPLETED execution's change to the directory it was imported from
+                               (conflict-checked; --branch auto creates aegisrun/<id> in your repo; never pushes)
+  pr <id> [--json]             pull-request title and body from the recorded evidence
   checkpoints <id>             checkpoints with their workspace snapshots
   rollback <id> [checkpointId] restore a PAUSED execution to a checkpoint (default: latest); resume continues from it
   fork <id> [checkpointId] [--provider p] [--wait]
@@ -42,7 +48,8 @@ const { values: opt, positionals: pos } = parseArgs({
     policy: { type: "string" }, detach: { type: "boolean" }, yes: { type: "boolean" }, follow: { type: "boolean" }, reject: { type: "boolean" },
     note: { type: "string" }, compare: { type: "string" }, format: { type: "string" }, out: { type: "string" }, repeats: { type: "string" },
     check: { type: "boolean" }, name: { type: "string" }, role: { type: "string" }, workspaces: { type: "string" }, days: { type: "string" },
-    json: { type: "boolean" }, wait: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    json: { type: "boolean" }, wait: { type: "boolean" }, stat: { type: "boolean" }, file: { type: "string" },
+    branch: { type: "string" }, commit: { type: "boolean" }, message: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 });
 
@@ -134,7 +141,8 @@ async function cmd() {
         if (p.errors.length) console.log(`notes: ${p.errors.join("; ")}`);
         return;
       }
-      const rl = process.stdin.isTTY && !opt.yes ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
+      // Check --yes first: merely touching process.stdin on a pipe opens a handle that keeps the process alive.
+      const rl = !opt.yes && process.stdin.isTTY ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
       const onApproval = rl
         ? async (a) => {
             console.log(`\n── approval required (${a.risk}) ──\n  ${a.command || a.tool}\n  files: ${(a.files || []).join(", ") || "-"}\n  why: ${a.reason}\n  effect: ${a.consequences}\n  hash: ${a.actionHash}`);
@@ -198,6 +206,34 @@ async function cmd() {
       case "cancel":
         if (!a1) die(`${c} <id>`);
         return out((await h[c](a1)) ? `${c} accepted for ${a1}` : `${c} not possible in the current state`);
+      case "diff": {
+        if (!a1) die("diff <id> [--stat] [--file f]");
+        if (opt.stat || opt.json) {
+          const files = await h.changes(a1);
+          return out(opt.json ? files : files.map((f) => `${f.status}  ${f.binary ? "binary" : `+${f.additions} -${f.deletions}`.padEnd(10)}  ${f.from ? `${f.from} -> ` : ""}${f.path}`).join("\n") || "(no changes)");
+        }
+        return process.stdout.write((await h.patch(a1, opt.file || null)) || "(no changes)\n");
+      }
+      case "patch": {
+        if (!a1) die("patch <id> [--out f]");
+        const p = await h.patch(a1);
+        if (opt.out) {
+          fs.writeFileSync(opt.out, p);
+          return console.error(`wrote ${opt.out}`);
+        }
+        return process.stdout.write(p);
+      }
+      case "apply": {
+        if (!a1) die("apply <id> [--branch name|auto] [--commit] [--message m]");
+        const branchArg = opt.branch ? (opt.branch === "auto" ? true : opt.branch) : null;
+        const r = await h.apply(a1, { branch: branchArg, commit: opt.commit, message: opt.message || null });
+        return out(opt.json ? r : r.applied ? `applied ${r.files.length} file(s) to ${r.source}${r.branch ? ` on branch ${r.branch}` : ""}${r.commit ? ` (commit ${r.commit.slice(0, 10)})` : ""}. Nothing was pushed.` : r.note);
+      }
+      case "pr": {
+        if (!a1) die("pr <id>");
+        const pr = await h.prBody(a1);
+        return out(opt.json ? pr : `${pr.title}\n\n${pr.body}`);
+      }
       case "checkpoints": {
         if (!a1) die("checkpoints <id>");
         const cks = await h.checkpoints(a1);
@@ -277,4 +313,7 @@ async function cmd() {
   }
 }
 
-cmd().catch((e) => die(e.message, 1));
+// The process exits when the command is done (a worker, or `logs --follow`, never resolve). Flush stdout first.
+cmd()
+  .then(() => process.stdout.write("", () => process.exit(process.exitCode ?? 0)))
+  .catch((e) => die(e.message, 1));

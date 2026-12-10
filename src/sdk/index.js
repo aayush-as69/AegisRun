@@ -104,6 +104,7 @@ export class AegisRun {
     const common = {
       task: r.task, provider, model: r.model || this.o.model, mode: pol.mode, profile: pol.profile,
       verifyCommands: r.verification?.commands || [], requiredValidators: r.verification?.required || [],
+      install: Boolean(r.verification?.install), verifyTimeoutMs: r.verification?.timeoutSeconds ? r.verification.timeoutSeconds * 1000 : undefined,
       tokenBudget: r.budgets?.contextTokens, maxTotalTokens: r.budgets?.maxTotalTokens, retryLimit: r.retry?.limit,
       backoffBaseMs: r.retry?.backoffMs, approvalTimeoutMs: r.approvals?.timeoutMinutes ? r.approvals.timeoutMinutes * 60000 : undefined,
       protectedPaths: r.protectedPaths || [],
@@ -114,7 +115,7 @@ export class AegisRun {
       return r.wait === false ? { id: created.id, status: "QUEUED" } : this.waitRemote(created.id, r);
     }
     const e = await this.engine();
-    const isDir = r.workspace && fs.existsSync(r.workspace) && fs.statSync(r.workspace).isDirectory();
+    const isDir = r.workspace && (/^(github:|https:\/\/github\.com\/)/.test(r.workspace) || (fs.existsSync(r.workspace) && fs.statSync(r.workspace).isDirectory()));
     const id = await e.orchestrator.createExecution({
       ...common,
       ...(isDir ? { sourceDir: r.workspace } : { workspace: r.workspace }),
@@ -223,6 +224,45 @@ export class AegisRun {
     const f = await e.orchestrator.forkExecution(id, checkpointId || null, { createdBy: `local:${os.userInfo().username}`, provider, model });
     await e.orchestrator.submitExecution(f.id);
     return f;
+  }
+
+  // ------------------------------------------------------------------ git workflows (local transport)
+  async gitflow() {
+    if (!this._gitflow) this._gitflow = await import("../lib/harness/gitflow.js");
+    return this._gitflow;
+  }
+
+  /** Files changed relative to the original import, with line counts. */
+  async changes(id) {
+    if (this.remote) return (await this.http("GET", `/api/executions/${id}/diff`)).files;
+    const ex = await (await this.engine()).orchestrator.getExecution(id);
+    if (!ex) throw new Error(`execution ${id} not found`);
+    return (await this.gitflow()).changes(ex.runDir);
+  }
+
+  /** Binary-safe unified diff (whole change, or one file). */
+  async patch(id, file = null) {
+    if (this.remote) return (await this.http("GET", `/api/executions/${id}/diff${file ? `?file=${encodeURIComponent(file)}` : ""}`)).patch;
+    const ex = await (await this.engine()).orchestrator.getExecution(id);
+    if (!ex) throw new Error(`execution ${id} not found`);
+    return (await this.gitflow()).patch(ex.runDir, file);
+  }
+
+  /** Apply a COMPLETED execution's change to the local directory it was imported from (optionally branch + commit). */
+  async apply(id, { branch = null, commit = false, message = null } = {}) {
+    const e = await this.engine();
+    const ex = await e.orchestrator.getExecution(id);
+    if (!ex) throw new Error(`execution ${id} not found`);
+    const res = (await this.gitflow()).applyToSource({ execution: ex, branch, commit, message });
+    await e.events.emit(id, "workspace.applied_to_source", { source: res.source, branch: res.branch, commit: res.commit, files: (res.files || []).map((f) => `${f.status} ${f.path}`) });
+    return res;
+  }
+
+  /** Pull-request title and body built from the recorded evidence. */
+  async prBody(id) {
+    const r = await this.result(id);
+    const ex = await (await this.engine()).orchestrator.getExecution(id);
+    return (await this.gitflow()).prBody({ execution: ex, files: await this.changes(id), acceptance: r.acceptance, transitions: r.transitions });
   }
 
   async pendingApprovals(id) {

@@ -65,6 +65,63 @@ test("SDK: a defect the model cannot fix ends FAILED, never COMPLETED", { skip: 
   }
 });
 
+test("SDK: a Node project is verified with its own npm test through the gate", { skip: SKIP }, async () => {
+  const d = path.join(tmp, "nodeproj");
+  fs.mkdirSync(path.join(d, "test"), { recursive: true });
+  fs.writeFileSync(path.join(d, "package.json"), JSON.stringify({ name: "n", version: "1.0.0", type: "module", scripts: { test: "node --test" } }));
+  fs.writeFileSync(path.join(d, "calc.js"), "export const add = (a, b) => a + b;\n");
+  fs.writeFileSync(path.join(d, "test", "calc.test.js"), 'import test from "node:test";\nimport assert from "node:assert";\nimport { add } from "../calc.js";\ntest("add", () => assert.equal(add(2, 2), 4));\n');
+  const h = new AegisRun({ provider: "mock", policy: "restricted" });
+  try {
+    const r = await h.run({ task: "Check that the test suite passes and report", workspace: d, verification: { required: ["npm_test"] } });
+    assert.equal(r.status, "COMPLETED", r.error);
+    assert.ok(r.acceptance.round.some((v) => v.type === "npm_test" && v.passed));
+    assert.ok(r.acceptance.round.some((v) => v.type === "protected_integrity" && v.passed));
+  } finally {
+    await h.close({ endPool: false });
+  }
+});
+
+test("SDK: git workflow on a registered workspace: diff, patch and PR body from a verified run; apply is refused", { skip: SKIP }, async () => {
+  const h = new AegisRun({ provider: "mock", policy: "restricted" });
+  try {
+    const r = await h.run({
+      task: "Inspect this repository, identify all relevant failures, determine their root causes, implement safe fixes, run the test suite, and produce a final report.",
+      workspace: "demo-repo",
+      onApproval: () => "approve",
+    });
+    assert.equal(r.status, "COMPLETED", r.error);
+    const files = await h.changes(r.id);
+    assert.ok(files.length >= 3, JSON.stringify(files));
+    assert.ok(files.every((f) => !f.path.startsWith("tests/")), "no test file is part of the change");
+    const p = await h.patch(r.id);
+    assert.match(p, /^diff --git /m);
+    const pr = await h.prBody(r.id);
+    assert.match(pr.body, /Acceptance gate: \*\*passed\*\*/);
+    await assert.rejects(() => h.apply(r.id), /not imported from a local directory/);
+  } finally {
+    await h.close({ endPool: false });
+  }
+});
+
+test("SDK: GitHub import; a repository with nothing to test cannot complete", { skip: SKIP }, async (t) => {
+  const { cloneGitHub } = await import("../../src/lib/harness/gitflow.js");
+  try {
+    fs.rmSync(cloneGitHub("github:octocat/Hello-World").dir, { recursive: true, force: true });
+  } catch (e) {
+    return t.skip(`github.com not reachable: ${e.message}`);
+  }
+  const h = new AegisRun({ provider: "mock", policy: "restricted" });
+  try {
+    const r = await h.run({ task: "Check that the test suite passes and report", workspace: "github:octocat/Hello-World" });
+    assert.equal(r.workspace, "github:octocat/Hello-World");
+    assert.equal(r.status, "FAILED");
+    assert.match(r.error, /no functional check ran/);
+  } finally {
+    await h.close({ endPool: false });
+  }
+});
+
 test("SDK: provider must be explicit and unsafe sandbox needs acknowledgement", () => {
   assert.throws(() => new AegisRun({ sandbox: "unsafe-process" }), /allowUnsafeSandbox/);
   assert.throws(() => new AegisRun({ baseUrl: "http://x" }), /token/);

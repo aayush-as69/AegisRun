@@ -14,7 +14,7 @@ import { runVerification, verifyEvidence, failureSignature } from "./verify.js";
 import { materialize, WORKSPACES } from "./fixtures.js";
 import { buildReport } from "./report.js";
 import { TERMINAL, ACTIVE, assertTransition, normalizeState } from "./state-machine.js";
-import { detectBackend, sandboxUnavailableError } from "./sandbox.js";
+import { detectBackend, sandboxUnavailableError, runSandboxed } from "./sandbox.js";
 import { createVault, vaultDirFor, readOnlyMountsFor } from "./protected.js";
 import { acceptanceGate } from "./acceptance.js";
 import * as queue from "./queue.js";
@@ -22,6 +22,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { importDirectory } from "./workspace-import.js";
 import { snapshotWorkspace, restoreWorkspace, cloneForFork, workspaceDigest } from "./snapshot.js";
+import { detectEcosystems, installPlan } from "./ecosystems.js";
+import { cloneGitHub } from "./gitflow.js";
+
+const GITHUB_RE = /^(github:|https:\/\/github\.com\/)/;
 import { checkpoints as checkpointsTable } from "../../db/schema.js";
 
 const MAX_STEP_ACTIONS = 14;
@@ -74,7 +78,16 @@ export async function createExecution(input) {
   const id = newId("exec");
   // Either a registered workspace (HTTP API) or, from the local CLI/SDK only, a directory on this machine.
   let imported = null;
-  if (input.sourceDir) {
+  if (input.sourceDir && GITHUB_RE.test(input.sourceDir)) {
+    const gh = cloneGitHub(input.sourceDir);
+    try {
+      imported = { ...importDirectory(id, gh.dir), github: { url: gh.url, commit: gh.commit, ref: gh.ref } };
+      imported.source = null; // nothing local to apply back to
+    } finally {
+      fs.rmSync(gh.dir, { recursive: true, force: true });
+    }
+    input = { ...input, workspace: `github:${gh.owner}/${gh.repo}` };
+  } else if (input.sourceDir) {
     imported = importDirectory(id, input.sourceDir);
     input = { ...input, workspace: `local:${path.basename(imported.source)}` };
   } else if (!WORKSPACES[input.workspace]) throw new Error(`workspace '${input.workspace}' is not an authorized workspace`);
@@ -100,7 +113,10 @@ export async function createExecution(input) {
     })(),
     protectedPaths: (input.protectedPaths || []).filter((p) => typeof p === "string" && p && !p.includes("..") && !p.startsWith("/")).slice(0, 50),
     requiredValidators: (input.requiredValidators || []).filter((t) => typeof t === "string").slice(0, 10),
-    ...(imported ? { importedFrom: { path: imported.source, files: imported.files, bytes: imported.bytes, skipped: { secrets: imported.skipped.secrets.length, symlinks: imported.skipped.symlinks, large: imported.skipped.large.length } } } : {}),
+    // Harness-owned dependency installation (network enabled, lifecycle scripts disabled). Off unless asked for.
+    install: Boolean(input.install),
+    verifyTimeoutMs: input.verifyTimeoutMs ? Math.min(Math.max(Number(input.verifyTimeoutMs), 10_000), 1_800_000) : undefined,
+    ...(imported ? { importedFrom: { path: imported.source, ...(imported.github ? { github: imported.github } : {}), files: imported.files, bytes: imported.bytes, skipped: { secrets: imported.skipped.secrets.length, symlinks: imported.skipped.symlinks, large: imported.skipped.large.length } } } : {}),
   };
   // Copy the acceptance oracle out of the agent's writable workspace before anything runs.
   const manifest = createVault(id, runDir, config.protectedPaths);
@@ -402,7 +418,9 @@ async function plan(run) {
   run.ex.classification = classification;
   await emit(id, "task.classified", { ...classification, note: "classification is deterministic and harness-owned" });
   const listing = (await executeTool("list_dir", { depth: 3 }, { root: ex.runDir })).output;
-  await emit(id, "workspace.inspected", { entries: listing.split("\n").length, sandbox: "host-confined" });
+  const ecosystems = detectEcosystems(listFilesForEco(ex.runDir));
+  await emit(id, "workspace.inspected", { entries: listing.split("\n").length, ecosystems, sandbox: "host-confined" });
+  if (cfg.install) await installDependencies(run);
   run.cw = new ContextWindow({ budget: cfg.tokenBudget, task: ex.task, workspace: ex.workspace, classification, listing });
   const mem = await retrieveMemories(ex.workspace, ex.task, { k: 4, maxTokens: Math.floor(cfg.tokenBudget * 0.15) });
   run.cw.retrieved = mem;
@@ -1036,4 +1054,29 @@ export async function forkExecution(id, checkpointId = null, { createdBy = null,
   await emit(newIdStr, "execution.forked", { from: id, checkpoint: ck.id, nextStep: ck.state.nextStep, workspaceRef: ck.state.workspaceRef, digest: workspaceDigest(runDir), vaultCopied: Boolean(vault) });
   await emit(id, "execution.forked_to", { to: newIdStr, checkpoint: ck.id });
   return { id: newIdStr, from: id, checkpoint: ck.id, nextStep: ck.state.nextStep };
+}
+
+function listFilesForEco(root, dir = "", out = [], depth = 0) {
+  if (depth > 6 || out.length > 5000) return out;
+  for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+    if (e.name.startsWith(".") || ["node_modules", "__pycache__", "target"].includes(e.name)) continue;
+    const rel = dir ? `${dir}/${e.name}` : e.name;
+    if (e.isDirectory() && !e.isSymbolicLink()) listFilesForEco(root, rel, out, depth + 1);
+    else out.push(rel);
+  }
+  return out;
+}
+
+/**
+ * Dependency installation, owned by the harness: the command comes from installPlan() (never from the model), lifecycle
+ * scripts are disabled, and it is the ONLY sandboxed command that gets network access. Requires the docker backend.
+ */
+async function installDependencies(run) {
+  for (const step of installPlan(run.ex.runDir)) {
+    await emit(run.id, "dependencies.install_started", { ecosystem: step.ecosystem, command: step.argv.join(" "), network: true, scripts: "disabled" });
+    const r = await runSandboxed({ argv: step.argv, cwd: run.ex.runDir, network: true, timeoutMs: 600_000, maxOutput: 256 * 1024, diskQuotaMb: 2048 });
+    const ok = r.exitCode === 0 && !r.timedOut;
+    await emit(run.id, ok ? "dependencies.installed" : "dependencies.install_failed", { ecosystem: step.ecosystem, exitCode: r.exitCode, durationMs: r.durationMs, output: truncate(`${r.stdout}\n${r.stderr}`.trim(), 2000), ...(r.spawnError ? { error: r.spawnError } : {}) });
+    if (!ok) run.cw.errors.push({ step: -1, tool: "install", errorClass: "infrastructure_failure", error: `dependency install failed (exit ${r.exitCode})` });
+  }
 }

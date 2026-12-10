@@ -27,7 +27,7 @@ const SCHEMA = {
   routing: "object",
 };
 const SUB = {
-  verification: { commands: "array", required: "array" },
+  verification: { commands: "array", required: "array", install: "boolean", timeoutSeconds: "number" },
   budgets: { contextTokens: "number", maxTotalTokens: "number" },
   retry: { limit: "number", backoffMs: "number" },
   approvals: { timeoutMinutes: "number" },

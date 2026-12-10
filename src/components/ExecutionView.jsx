@@ -4,12 +4,13 @@ import { Activity, AlertTriangle, ArrowLeft, Brain, CheckCircle2, Clock, Downloa
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ApprovalCard from "@/components/ApprovalCard";
+import DiffViewer from "@/components/DiffViewer";
 import { Badge, EmptyState, ErrorNote, Markdown, Panel, ProgressBar, RiskBadge, Spinner, StateBadge } from "@/components/ui";
 import { describeEvent } from "@/lib/describe.js";
 import { formatDateTime, formatDuration, formatNumber, percent, riskTone, statusTone, timeAgo, truncateMiddle } from "@/lib/format";
 import { getJson, postJson } from "@/lib/client";
 
-const TABS = ["Timeline", "Plan", "Tool calls", "Verification", "Recovery", "Approvals", "Report", "Audit"];
+const TABS = ["Timeline", "Plan", "Tool calls", "Changes", "Verification", "Recovery", "Approvals", "Report", "Audit"];
 
 function StepIcon({ status }) {
   if (status === "COMPLETED") return <CheckCircle2 size={12} />;
@@ -476,6 +477,8 @@ export default function ExecutionView({ id }) {
                   </div>
                 ) : <EmptyState title="Report not generated yet" description="The report is produced from recorded evidence after the verification gate." />
               ) : null}
+
+              {tab === "Changes" ? <DiffViewer executionId={id} verifications={verifications} /> : null}
 
               {tab === "Audit" ? (
                 <div style={{ display: "grid", gap: 12 }}>
