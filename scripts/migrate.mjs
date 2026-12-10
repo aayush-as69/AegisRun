@@ -10,7 +10,7 @@ import pg from "pg";
 
 export async function migrate({ url = process.env.DATABASE_URL, dir = path.resolve(import.meta.dirname, "..", "drizzle"), check = false, log = console.log } = {}) {
   if (!url) throw new Error("DATABASE_URL is required");
-  const client = new pg.Client({ connectionString: url });
+  const client = new pg.Client({ connectionString: url, options: "-c TimeZone=UTC" });
   await client.connect();
   try {
     await client.query(`CREATE TABLE IF NOT EXISTS aegis_migrations (name text PRIMARY KEY, sha256 text NOT NULL, applied_at timestamp NOT NULL DEFAULT now())`);
