@@ -28,7 +28,9 @@ export function emit(executionId, type, payload = {}) {
       const seq = (last[0]?.seq ?? 0) + 1;
       const prevHash = last[0]?.hash ?? GENESIS;
       const ts = new Date();
-      const clean = redactDeep(payload);
+      // Hash exactly what PostgreSQL will store: JSON drops undefined keys and functions, turns NaN into null, etc.
+      // Normalising first guarantees that a stored record always re-verifies against its own hash.
+      const clean = JSON.parse(JSON.stringify(redactDeep(payload ?? {})));
       const row = { executionId, seq, traceId: `trace_${executionId.replace(/^exec_/, "")}`, type, payload: clean, prevHash, ts };
       const hash = computeHash(prevHash, row);
       await db.insert(events).values({ ...row, hash });

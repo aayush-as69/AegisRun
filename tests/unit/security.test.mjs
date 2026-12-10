@@ -157,3 +157,13 @@ test("shell tool cannot run dangerous commands even if called directly", async (
 });
 
 test.after(() => fs.rmSync(ws, { recursive: true, force: true }));
+
+test("hash chain: payload values that JSON cannot represent are normalised before hashing", () => {
+  // Regression: an undefined config field was hashed as null but dropped by jsonb, breaking every new chain.
+  const raw = { a: undefined, b: [undefined, 1], c: NaN, d: { e: undefined } };
+  const stored = JSON.parse(JSON.stringify(raw));
+  const row = { executionId: "exec_x", seq: 1, traceId: "t", type: "x", payload: stored, ts: new Date("2026-01-01T00:00:00Z") };
+  const hash = computeHash(GENESIS, row);
+  assert.equal(verifyChain([{ ...row, prevHash: GENESIS, hash }]).valid, true);
+  assert.notEqual(computeHash(GENESIS, { ...row, payload: raw }), hash, "hashing the un-normalised payload would not match what is stored");
+});
