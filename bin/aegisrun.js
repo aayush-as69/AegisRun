@@ -1,0 +1,256 @@
+#!/usr/bin/env node
+// AegisRun CLI. Uses the same engine as the web server and the SDK (src/sdk/index.js, local transport).
+import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline/promises";
+import { parseArgs } from "node:util";
+
+const HELP = `aegisrun <command> [options]
+
+  init                         write aegisrun.yaml in the current directory
+  run [--config f] [--task t] [--workspace dir|id] [--provider p] [--policy p] [--detach] [--yes]
+                               create an execution, run it on an in-process worker and wait for the verdict
+                               (--detach: only enqueue; a separate worker runs it)
+  plan [--task t] [--workspace dir|id] [--provider p]
+                               classify and plan without executing anything
+  status [id]                  one execution, or the 20 most recent
+  logs <id> [--follow]         event timeline (from the hash-chained log)
+  inspect <id>                 transitions with reasons, acceptance verdict, latest verification round
+  pause <id> | resume <id> | cancel <id>
+  approve <approvalId> [--reject] [--note n]
+  approvals [id]               pending approvals
+  verify <id>                  re-run verification on the execution's workspace now (read-only check)
+  replay <id> [--compare id2]  replay the RECORDED events (deterministic; no model is called)
+  export <id> [--format json|jsonl] [--out file]
+  benchmark [--provider p] [--repeats n]
+  worker                       run a worker until Ctrl-C
+  migrate [--check]            apply database migrations
+  token create --name n --role viewer|operator|approver|admin [--workspaces a,b] [--days n]
+  token list | token revoke <id>
+
+Common: --json for machine-readable output. Exit code 0 only when a run ends COMPLETED.`;
+
+const { values: opt, positionals: pos } = parseArgs({
+  allowPositionals: true,
+  options: {
+    config: { type: "string" }, task: { type: "string" }, workspace: { type: "string" }, provider: { type: "string" }, model: { type: "string" },
+    policy: { type: "string" }, detach: { type: "boolean" }, yes: { type: "boolean" }, follow: { type: "boolean" }, reject: { type: "boolean" },
+    note: { type: "string" }, compare: { type: "string" }, format: { type: "string" }, out: { type: "string" }, repeats: { type: "string" },
+    check: { type: "boolean" }, name: { type: "string" }, role: { type: "string" }, workspaces: { type: "string" }, days: { type: "string" },
+    json: { type: "boolean" }, help: { type: "boolean", short: "h" },
+  },
+});
+
+const out = (x) => console.log(opt.json ? JSON.stringify(x, null, 2) : x);
+const die = (msg, code = 2) => {
+  console.error(`aegisrun: ${msg}`);
+  process.exit(code);
+};
+process.env.AEGIS_QUIET ??= "1";
+
+async function sdk(provider) {
+  const { AegisRun } = await import("../src/sdk/index.js");
+  return new AegisRun({ provider });
+}
+
+function line(e) {
+  const p = e.payload || {};
+  const bits = [p.status && `→ ${p.status}`, p.reason, p.tool, p.title, p.type && p.validator && `${p.type}: ${p.passed ? "pass" : "FAIL"}`, p.errorClass, p.summary].filter(Boolean);
+  return `${String(e.seq).padStart(4)}  ${new Date(e.ts).toISOString().slice(11, 19)}  ${e.type.padEnd(26)} ${bits.join(" · ").slice(0, 140)}`;
+}
+
+async function cmd() {
+  const [c, a1, a2] = pos;
+  if (!c || opt.help) return console.log(HELP);
+
+  if (c === "init") {
+    const { TEMPLATE } = await import("../src/sdk/config.js");
+    if (fs.existsSync("aegisrun.yaml")) die("aegisrun.yaml already exists");
+    fs.writeFileSync("aegisrun.yaml", TEMPLATE);
+    return console.log("wrote aegisrun.yaml");
+  }
+
+  if (c === "migrate") {
+    const { migrate } = await import("../scripts/migrate.mjs");
+    const r = await migrate({ check: opt.check });
+    if (opt.check && r.pending.length) process.exit(1);
+    return;
+  }
+
+  if (c === "token") {
+    const auth = await import("../src/lib/harness/auth.js");
+    const { pool } = await import("../src/db/index.js");
+    try {
+      if (a1 === "create") {
+        if (!opt.name || !opt.role) die("token create needs --name and --role");
+        const t = await auth.createToken({ name: opt.name, role: opt.role, workspaces: opt.workspaces ? opt.workspaces.split(",").map((s) => s.trim()) : ["*"], expiresInDays: opt.days ? Number(opt.days) : null });
+        if (opt.json) return out(t);
+        console.log(`created ${t.id} (${t.role}, workspaces: ${t.workspaces.join(",")})\n\n  ${t.token}\n\nStore it now: it is not stored and cannot be shown again.`);
+      } else if (a1 === "list") out(opt.json ? await auth.listTokens() : (await auth.listTokens()).map((t) => `${t.id}  ${t.role.padEnd(9)} ${t.name}  ${t.revokedAt ? "REVOKED" : t.expiresAt ? `expires ${new Date(t.expiresAt).toISOString().slice(0, 10)}` : ""}`).join("\n") || "(no tokens)");
+      else if (a1 === "revoke") out((await auth.revokeToken(a2)) ? `revoked ${a2}` : `no active token ${a2}`);
+      else die("token create | list | revoke <id>");
+    } finally {
+      await pool.end();
+    }
+    return;
+  }
+
+  if (c === "worker") {
+    const { createWorker } = await import("../src/lib/harness/worker.js");
+    const w = createWorker().start();
+    console.log(`worker ${w.id} running; Ctrl-C to stop (unfinished jobs are released to the queue)`);
+    const stop = async () => {
+      await w.stop();
+      process.exit(0);
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    return new Promise(() => {});
+  }
+
+  if (c === "run" || c === "plan") {
+    const { loadConfig, findConfig } = await import("../src/sdk/config.js");
+    const file = opt.config || findConfig();
+    const cfg = file ? loadConfig(file) : {};
+    const r = { ...cfg, task: opt.task || cfg.task, workspace: opt.workspace ? path.resolve(opt.workspace) : cfg.workspace, provider: opt.provider || cfg.provider, model: opt.model || cfg.model, policy: opt.policy || cfg.policy };
+    if (r.workspace && !fs.existsSync(r.workspace) && !opt.workspace) r.workspace = cfg.workspace;
+    if (opt.workspace && !fs.existsSync(path.resolve(opt.workspace))) r.workspace = opt.workspace; // registered workspace id
+    if (!r.task) die("no task: pass --task or set task in aegisrun.yaml");
+    if (!r.workspace) die("no workspace: pass --workspace or set workspace in aegisrun.yaml");
+    if (!r.provider) die("no provider: pass --provider (use 'mock' explicitly for the simulated provider)");
+    const h = await sdk(r.provider);
+    try {
+      if (c === "plan") {
+        const p = await h.plan(r);
+        if (opt.json) return out(p);
+        console.log(`classification: ${p.classification.type}, risk ${p.classification.risk}${p.simulated ? "   [simulated provider]" : ""}\nplan source: ${p.source}`);
+        p.steps.forEach((s, i) => console.log(`  ${String(i).padStart(2)}. [${s.kind}] ${s.title}${s.dependsOn.length ? `  (after ${s.dependsOn.join(", ")})` : ""}`));
+        console.log(`critical path: ${p.dag.criticalPath.join(" → ")}${p.dag.ok ? "" : `\nINVALID: ${p.dag.errors.join("; ")}`}`);
+        if (p.errors.length) console.log(`notes: ${p.errors.join("; ")}`);
+        return;
+      }
+      const rl = process.stdin.isTTY && !opt.yes ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
+      const onApproval = rl
+        ? async (a) => {
+            console.log(`\n── approval required (${a.risk}) ──\n  ${a.command || a.tool}\n  files: ${(a.files || []).join(", ") || "-"}\n  why: ${a.reason}\n  effect: ${a.consequences}\n  hash: ${a.actionHash}`);
+            const ans = (await rl.question("  approve? [y/N/note…] ")).trim();
+            return /^y(es)?$/i.test(ans) ? "approve" : { decision: "reject", note: ans && !/^n(o)?$/i.test(ans) ? ans : "rejected at the CLI" };
+          }
+        : null;
+      if (!rl && !opt.detach) console.error("non-interactive: approvals will wait for `aegisrun approve <id>` from another shell (or time out and be rejected)");
+      const res = await h.run({ ...r, wait: !opt.detach, onApproval, onEvent: opt.json ? null : (e) => console.log(line(e)) });
+      rl?.close();
+      if (opt.detach) return out(opt.json ? res : `queued ${res.id}; start a worker with \`aegisrun worker\``);
+      if (opt.json) out(res);
+      else {
+        console.log(`\n${res.status}${res.error ? `: ${res.error}` : ""}\nexecution ${res.id}  retries ${res.retries}  tokens ${res.tokens.in + res.tokens.out}`);
+        if (res.acceptance) console.log(`acceptance gate: ${res.acceptance.passed ? "PASSED" : "FAILED"} ${(res.acceptance.round || []).map((v) => `${v.type}:${v.passed ? "ok" : "fail"}`).join(" ")}`);
+      }
+      process.exitCode = res.status === "COMPLETED" ? 0 : 1;
+    } finally {
+      await h.close();
+    }
+    return;
+  }
+
+  const h = await sdk();
+  try {
+    switch (c) {
+      case "status": {
+        if (!a1) {
+          const rows = await h.list();
+          return out(opt.json ? rows : rows.map((x) => `${x.id}  ${x.status.padEnd(20)} ${x.workspace.padEnd(20)} ${x.task.slice(0, 60)}`).join("\n") || "(no executions)");
+        }
+        const r = await h.result(a1);
+        return out(opt.json ? r : `${r.id}  ${r.status}${r.error ? `\n  ${r.error}` : ""}\n  ${r.workspace} · ${r.provider}/${r.model} · retries ${r.retries} · tokens ${r.tokens.in + r.tokens.out}`);
+      }
+      case "logs": {
+        if (!a1) die("logs <id>");
+        let after = 0;
+        for (;;) {
+          const evs = await h.events(a1, { after });
+          for (const e of evs) {
+            if (!opt.json) console.log(line(e));
+            else console.log(JSON.stringify(e));
+            after = e.seq;
+          }
+          const st = (await h.status(a1)).status;
+          if (!opt.follow || ["COMPLETED", "FAILED", "CANCELLED", "BUDGET_EXCEEDED"].includes(st)) return;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      }
+      case "inspect": {
+        if (!a1) die("inspect <id>");
+        const r = await h.result(a1);
+        if (opt.json) return out(r);
+        console.log(`${r.id}  ${r.status}${r.error ? `  (${r.error})` : ""}\n\ntransitions:`);
+        for (const t of r.transitions) console.log(`  ${new Date(t.at).toISOString().slice(11, 19)}  ${t.from.padEnd(20)} → ${t.to.padEnd(20)} [${t.actor}] ${t.reason}`);
+        if (r.acceptance) console.log(`\nacceptance gate: ${r.acceptance.passed ? "PASSED" : "FAILED"}${r.acceptance.reasons?.length ? `\n  ${r.acceptance.reasons.join("\n  ")}` : ""}\n  ${(r.acceptance.round || []).map((v) => `${v.type}=${v.passed ? "pass" : "FAIL"}(exit ${v.exitCode})`).join("  ")}`);
+        return;
+      }
+      case "pause":
+      case "resume":
+      case "cancel":
+        if (!a1) die(`${c} <id>`);
+        return out((await h[c](a1)) ? `${c} accepted for ${a1}` : `${c} not possible in the current state`);
+      case "approvals": {
+        const list = await h.pendingApprovals(a1);
+        return out(opt.json ? list : list.map((a) => `${a.id}  ${a.risk.padEnd(8)} ${a.executionId}  ${a.command || a.tool}`).join("\n") || "(no pending approvals)");
+      }
+      case "approve":
+        if (!a1) die("approve <approvalId> [--reject] [--note n]");
+        return out(`${await h.decide(a1, opt.reject ? "reject" : "approve", opt.note || "")}`);
+      case "verify": {
+        if (!a1) die("verify <id>");
+        const rs = await h.verify(a1);
+        if (opt.json) return out(rs);
+        for (const v of rs) console.log(`${v.passed ? "pass" : "FAIL"}  ${v.type.padEnd(20)} exit ${v.exitCode}  ${v.validator}`);
+        process.exitCode = rs.length && rs.every((v) => v.passed) ? 0 : 1;
+        return;
+      }
+      case "replay": {
+        if (!a1) die("replay <id> [--compare id2]");
+        console.log("deterministic replay of RECORDED events (no model or tool is invoked; a fresh run may differ)\n");
+        const a = await h.events(a1);
+        if (!opt.compare) {
+          for (const e of a) console.log(line(e));
+          return;
+        }
+        const b = await h.events(opt.compare);
+        const pathOf = (evs) => evs.filter((e) => e.type === "state.changed").map((e) => e.payload.to);
+        const verOf = (evs) => evs.filter((e) => e.type === "verification.finished" && !e.payload.baseline).map((e) => `${e.payload.type}:${e.payload.passed ? "ok" : "fail"}`);
+        console.log(`states  ${a1}: ${pathOf(a).join(" > ")}\nstates  ${opt.compare}: ${pathOf(b).join(" > ")}\n`);
+        console.log(`checks  ${a1}: ${verOf(a).join(" ")}\nchecks  ${opt.compare}: ${verOf(b).join(" ")}`);
+        console.log(`\ntool calls: ${a.filter((e) => e.type === "tool.started").length} vs ${b.filter((e) => e.type === "tool.started").length}; events: ${a.length} vs ${b.length}`);
+        return;
+      }
+      case "export": {
+        if (!a1) die("export <id> [--format json|jsonl] [--out file]");
+        const fmt = opt.format || (opt.out?.endsWith(".jsonl") ? "jsonl" : "json");
+        if (!["json", "jsonl"].includes(fmt)) die("--format must be json or jsonl");
+        const data = await h.exportAudit(a1, { format: fmt });
+        if (opt.out) {
+          fs.writeFileSync(opt.out, data);
+          console.error(`wrote ${opt.out}`);
+        } else process.stdout.write(data);
+        return;
+      }
+      case "benchmark": {
+        const b = await import("../src/lib/harness/benchmark.js");
+        if (!opt.provider) die("benchmark needs --provider (use 'mock' explicitly for the simulated provider)");
+        const { batchId, total } = await b.runBenchmark({ provider: opt.provider, repeats: Number(opt.repeats || 1) });
+        console.error(`batch ${batchId}: ${total} runs`);
+        while (b.benchmarkState().running) await new Promise((r) => setTimeout(r, 1000));
+        const { benchmarkSummary } = await import("../src/lib/harness/metrics.js");
+        return out(await benchmarkSummary(batchId));
+      }
+      default:
+        die(`unknown command '${c}'\n\n${HELP}`);
+    }
+  } finally {
+    await h.close();
+  }
+}
+
+cmd().catch((e) => die(e.message, 1));

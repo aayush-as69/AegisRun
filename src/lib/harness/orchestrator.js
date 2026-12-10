@@ -8,6 +8,7 @@ import { newId, sleep, truncate, log, estimateTokens } from "./util.js";
 import { classify, templatePlan, validatePlan } from "./plan.js";
 import { TOOLS, validateArgs, decide, executeTool, hashAction, affectedFiles, consequencesOf, toolCatalogForModel, assessRisk, actionEffect, bypassCheck } from "./tools.js";
 import { getAdapter, defaultModelFor } from "./adapters/index.js";
+import { buildModelClient, normaliseModelConfig } from "./adapters/resilience.js";
 import { ContextWindow, retrieveMemories, saveCheckpoint, latestCheckpoint, saveMemory } from "./memory.js";
 import { runVerification, verifyEvidence, failureSignature } from "./verify.js";
 import { materialize, WORKSPACES } from "./fixtures.js";
@@ -18,6 +19,8 @@ import { createVault, vaultDirFor, readOnlyMountsFor } from "./protected.js";
 import { acceptanceGate } from "./acceptance.js";
 import * as queue from "./queue.js";
 import fs from "node:fs";
+import path from "node:path";
+import { importDirectory } from "./workspace-import.js";
 
 const MAX_STEP_ACTIONS = 14;
 const MAX_CONSECUTIVE_FAILURES = 5;
@@ -67,14 +70,18 @@ export async function transitionsFor(id) {
 // ------------------------------------------------------------------ creation / control
 export async function createExecution(input) {
   const id = newId("exec");
-  const ws = WORKSPACES[input.workspace];
-  if (!ws) throw new Error(`workspace '${input.workspace}' is not an authorized workspace`);
+  // Either a registered workspace (HTTP API) or, from the local CLI/SDK only, a directory on this machine.
+  let imported = null;
+  if (input.sourceDir) {
+    imported = importDirectory(id, input.sourceDir);
+    input = { ...input, workspace: `local:${path.basename(imported.source)}` };
+  } else if (!WORKSPACES[input.workspace]) throw new Error(`workspace '${input.workspace}' is not an authorized workspace`);
   // No silent default: the caller must choose a provider. "mock" is accepted only when asked for explicitly.
   if (!input.provider) throw new Error("provider is required (explicitly pass 'mock' for the simulated test provider)");
   const provider = input.provider;
   const mode = ["observe", "assisted", "autonomous"].includes(input.mode) ? input.mode : "assisted";
   const profile = ["strict", "standard", "research"].includes(input.profile) ? input.profile : "standard";
-  const runDir = materialize(id, input.workspace);
+  const runDir = imported ? imported.dir : materialize(id, input.workspace);
   const config = {
     retryLimit: Math.min(Math.max(Number(input.retryLimit ?? 3), 0), 8),
     tokenBudget: Math.min(Math.max(Number(input.tokenBudget ?? 6000), 800), 200000),
@@ -84,13 +91,19 @@ export async function createExecution(input) {
     adapterOptions: { quirks: input.quirks || [], ...(input.adapterOptions || {}) },
     // Hard cap on model tokens (in + out) for the whole execution. Exceeding it ends the run in BUDGET_EXCEEDED.
     maxTotalTokens: Math.min(Math.max(Number(input.maxTotalTokens ?? 400000), 1000), 10_000_000),
+    // Explicit fallbacks and per-role routing (validated now so a bad config fails at creation, not mid-run).
+    ...(() => {
+      const m = normaliseModelConfig({ provider, model: input.model, fallbacks: input.fallbacks, routing: input.routing });
+      return { fallbacks: m.fallbacks, routing: m.routing };
+    })(),
     protectedPaths: (input.protectedPaths || []).filter((p) => typeof p === "string" && p && !p.includes("..") && !p.startsWith("/")).slice(0, 50),
     requiredValidators: (input.requiredValidators || []).filter((t) => typeof t === "string").slice(0, 10),
+    ...(imported ? { importedFrom: { path: imported.source, files: imported.files, bytes: imported.bytes, skipped: { secrets: imported.skipped.secrets.length, symlinks: imported.skipped.symlinks, large: imported.skipped.large.length } } } : {}),
   };
   // Copy the acceptance oracle out of the agent's writable workspace before anything runs.
   const manifest = createVault(id, runDir, config.protectedPaths);
   await db.insert(executions).values({
-    id, kind: input.kind || "task", task: String(input.task).slice(0, 4000), workspace: input.workspace, runDir, mode, profile,
+    id, kind: input.kind || "task", createdBy: input.createdBy || null, task: String(input.task).slice(0, 4000), workspace: input.workspace, runDir, mode, profile,
     provider, model: input.model || defaultModelFor(provider), config, status: "CREATED",
     vault: { dir: vaultDirFor(id), files: Object.keys(manifest.files).length, manifestHash: manifest.manifestHash },
   });
@@ -197,7 +210,7 @@ export async function recoverOrphans({ graceMs = 30_000 } = {}) {
 export const bootRecovery = () => recoverOrphans().catch((e) => log("warn", "recovery.failed", { error: e.message }));
 
 // ------------------------------------------------------------------ approvals
-export async function decideApproval(approvalId, decision, note = "", modifiedArgs = null) {
+export async function decideApproval(approvalId, decision, note = "", modifiedArgs = null, actor = { id: null, name: "human" }) {
   const rows = await db.select().from(approvals).where(eq(approvals.id, approvalId)).limit(1);
   const ap = rows[0];
   if (!ap) throw new Error("approval not found");
@@ -214,8 +227,13 @@ export async function decideApproval(approvalId, decision, note = "", modifiedAr
     newHash = hashAction(ap.tool, modifiedArgs);
     if (newHash === ap.actionHash) throw new Error("modified arguments are identical to the original; approve instead");
   } else modifiedArgs = null;
-  await db.update(approvals).set({ status, ...(modifiedArgs ? { modifiedArgs } : {}), decidedBy: "human", decisionNote: String(note).slice(0, 500), decidedAt: new Date() }).where(and(eq(approvals.id, approvalId), eq(approvals.status, "pending")));
-  await emit(ap.executionId, "approval.decided", { approvalId, tool: ap.tool, actionHash: ap.actionHash, decision: status, decidedBy: "human", note, ...(newHash ? { modifiedArgs, newActionHash: newHash } : {}) });
+  const upd = await db
+    .update(approvals)
+    .set({ status, ...(modifiedArgs ? { modifiedArgs } : {}), decidedBy: actor.name || "human", decidedById: actor.id || null, decisionNote: String(note).slice(0, 500), decidedAt: new Date() })
+    .where(and(eq(approvals.id, approvalId), eq(approvals.status, "pending")))
+    .returning({ id: approvals.id });
+  if (!upd.length) throw new Error("approval was decided concurrently; decisions are immutable");
+  await emit(ap.executionId, "approval.decided", { approvalId, tool: ap.tool, actionHash: ap.actionHash, decision: status, decidedBy: actor.name || "human", decidedById: actor.id || null, note, ...(newHash ? { modifiedArgs, newActionHash: newHash } : {}) });
   if (status === "cancelled") await cancelExecution(ap.executionId, "cancelled from approval center");
   return status;
 }
@@ -273,9 +291,14 @@ async function callModel(run, method, ctx, extra) {
   try {
     const out = method === "generateAction" ? await run.adapter.generateAction(ctx, extra) : await run.adapter[method](ctx);
     const usage = out.usage || { input: estimateTokens(ctx), output: estimateTokens(out.data), estimated: true };
+    const cost = out.meta?.costUsd;
     const [tot] = await db
       .update(executions)
-      .set({ tokensIn: sql`${executions.tokensIn} + ${usage.input || 0}`, tokensOut: sql`${executions.tokensOut} + ${usage.output || 0}` })
+      .set({
+        tokensIn: sql`${executions.tokensIn} + ${usage.input || 0}`,
+        tokensOut: sql`${executions.tokensOut} + ${usage.output || 0}`,
+        ...(typeof cost === "number" ? { costUsd: sql`coalesce(${executions.costUsd}, 0) + ${cost}` } : {}),
+      })
       .where(eq(executions.id, run.id))
       .returning({ tokensIn: executions.tokensIn, tokensOut: executions.tokensOut });
     const limit = run.cfg.maxTotalTokens;
@@ -283,13 +306,18 @@ async function callModel(run, method, ctx, extra) {
       await emit(run.id, "budget.exceeded", { tokens: tot.tokensIn + tot.tokensOut, limit, method });
       throw new BudgetExceeded(`token budget exhausted: ${tot.tokensIn + tot.tokensOut} > ${limit}`);
     }
-    await emit(run.id, "model.call", { method, provider: run.ex.provider, model: run.ex.model, latencyMs: Date.now() - started, usage, simulated: Boolean(run.adapter.simulated), summary: summarizeModelOutput(method, out.data) });
+    const m = out.meta || {};
+    await emit(run.id, "model.call", {
+      method, role: m.role || null, provider: m.provider || run.ex.provider, model: m.model || run.ex.model, attempts: m.attempts || 1, fallbackFrom: m.fallbackFrom || null,
+      costUsd: typeof cost === "number" ? cost : null, latencyMs: Date.now() - started, usage, simulated: Boolean(run.adapter.simulated), summary: summarizeModelOutput(method, out.data),
+    });
     return out.data;
   } catch (e) {
     if (e instanceof BudgetExceeded) throw e;
-    await emit(run.id, "model.error", { method, provider: run.ex.provider, errorClass: "planning_failure", error: e.message });
+    const errorClass = e.kind ? "provider_failure" : "planning_failure";
+    await emit(run.id, "model.error", { method, provider: run.ex.provider, errorClass, kind: e.kind || null, attempts: e.attempts || 1, error: e.message });
     const err = new Error(`model call ${method} failed: ${e.message}`);
-    err.errorClass = "planning_failure";
+    err.errorClass = errorClass;
     throw err;
   }
 }
@@ -317,7 +345,10 @@ async function runExecution(id, lease = null) {
   }
   await emit(id, "sandbox.selected", { backend: sb.backend, secure: sb.secure, runtime: sb.runtime || null, rootless: Boolean(sb.rootless), networkIsolation: sb.networkIsolation, filesystemIsolation: sb.filesystemIsolation, ...(sb.secure ? {} : { warning: sb.reasons.join(" ") }) });
 
-  const adapter = getAdapter(ex.provider, { model: ex.model, ...(cfg.adapterOptions || {}) });
+  const adapter = buildModelClient(
+    { provider: ex.provider, model: ex.model, fallbacks: cfg.fallbacks || [], routing: cfg.routing || {} },
+    { adapterOptions: cfg.adapterOptions || {}, onEvent: (type, payload) => emit(id, type, payload).catch(() => {}) },
+  );
   const vaultDir = ex.vault?.dir && fs.existsSync(ex.vault.dir) ? ex.vault.dir : null;
   const run = {
     id, ex, cfg, adapter, cw: null, steps: [], stepRuns: {}, retries: 0, lastSig: null, denied: new Set(), deniedEffects: [], guarded: new Map(), waiting: 0, infraRetries: 0,
@@ -877,4 +908,44 @@ function checkGuarded(run) {
 /** Used by workers for dead-lettered jobs: the execution cannot be driven any further. */
 export async function failExecution(id, reason, errorClass = "infrastructure_failure") {
   await finalize(id, "FAILED", reason, errorClass);
+}
+
+/**
+ * Plan without executing (CLI `aegisrun plan`): deterministic classification, the model's proposed plan, and the same
+ * validation the real run applies. Reads a directory listing only; nothing is executed or copied.
+ */
+export async function previewPlan({ task, provider, model, sourceDir, workspace }) {
+  if (!provider) throw new Error("provider is required");
+  const classification = classify(task);
+  let listing = "";
+  if (sourceDir) {
+    const lines = [];
+    const walk = (d, depth, prefix) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if ([".git", "node_modules", "__pycache__", ".venv", "venv"].includes(e.name) || /^\.env/.test(e.name) || lines.length > 300) continue;
+        lines.push(`${prefix}${e.name}${e.isDirectory() ? "/" : ""}`);
+        if (e.isDirectory() && !e.isSymbolicLink() && depth > 1) walk(path.join(d, e.name), depth - 1, prefix + "  ");
+      }
+    };
+    walk(path.resolve(sourceDir), 3, "");
+    listing = lines.join("\n");
+  } else if (WORKSPACES[workspace]) listing = Object.keys(WORKSPACES[workspace].files).sort().join("\n");
+  else throw new Error("sourceDir or a registered workspace is required");
+  const adapter = getAdapter(provider, { model });
+  let raw = null;
+  let source = "model";
+  let errors = [];
+  try {
+    raw = (await adapter.generatePlan({ task, classification, listing, memories: [], tools: toolCatalogForModel().map((t) => t.name) })).data;
+  } catch (e) {
+    errors.push(`model error: ${e.message}`);
+  }
+  let v = raw ? validatePlan(raw, classification) : { ok: false, errors: [] };
+  if (!v.ok) {
+    errors = errors.concat(v.errors || []);
+    source = "harness template (model plan invalid or unavailable)";
+    v = validatePlan({ steps: templatePlan(classification, listing) }, classification);
+  }
+  const dag = validateDag(v.steps);
+  return { classification, source, steps: v.steps, dag, errors, simulated: Boolean(adapter.simulated) };
 }

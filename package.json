@@ -9,7 +9,8 @@
     "test": "node scripts/run-tests.mjs",
     "test:unit": "node --test tests/unit/*.test.mjs",
     "worker": "node src/worker/index.js",
-    "db:migrate": "node scripts/migrate.mjs"
+    "db:migrate": "node scripts/migrate.mjs",
+    "aegisrun": "node bin/aegisrun.js"
   },
   "dependencies": {
     "dotenv": "17.3.1",
@@ -19,7 +20,8 @@
     "pg": "8.20.0",
     "react": "19.2.6",
     "react-dom": "19.2.6",
-    "recharts": "^3.11.3"
+    "recharts": "^3.11.3",
+    "yaml": "2.6.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.1.17",
@@ -29,5 +31,12 @@
     "postcss": "8.5.23",
     "tailwindcss": "4.1.17"
   },
-  "type": "module"
+  "type": "module",
+  "bin": {
+    "aegisrun": "bin/aegisrun.js"
+  },
+  "exports": {
+    ".": "./src/sdk/index.js",
+    "./sdk": "./src/sdk/index.js"
+  }
 }
