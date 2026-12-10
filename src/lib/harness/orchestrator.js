@@ -21,6 +21,8 @@ import * as queue from "./queue.js";
 import fs from "node:fs";
 import path from "node:path";
 import { importDirectory } from "./workspace-import.js";
+import { snapshotWorkspace, restoreWorkspace, cloneForFork, workspaceDigest } from "./snapshot.js";
+import { checkpoints as checkpointsTable } from "../../db/schema.js";
 
 const MAX_STEP_ACTIONS = 14;
 const MAX_CONSECUTIVE_FAILURES = 5;
@@ -471,15 +473,26 @@ async function checkCancel(run) {
   }
 }
 
-function checkpointState(run, nextStep) {
-  return JSON.parse(JSON.stringify({ context: run.cw, nextStep, stepRuns: run.stepRuns, retries: run.retries, lastSig: run.lastSig, deniedEffects: run.deniedEffects, deniedHashes: [...run.denied], verifyRound: run.verifyRound }));
+function checkpointState(run, nextStep, workspaceRef = null) {
+  return JSON.parse(JSON.stringify({ context: run.cw, nextStep, stepRuns: run.stepRuns, retries: run.retries, lastSig: run.lastSig, deniedEffects: run.deniedEffects, deniedHashes: [...run.denied], verifyRound: run.verifyRound, workspaceRef }));
+}
+
+/** Snapshot the workspace for a checkpoint. A failed snapshot is recorded but does not stop the execution. */
+async function takeSnapshot(run, label) {
+  try {
+    return snapshotWorkspace(run.ex.runDir, label);
+  } catch (e) {
+    await emit(run.id, "snapshot.failed", { label, error: e.message });
+    return null;
+  }
 }
 
 async function checkPause(run, nextStep) {
   const ex = await getExecution(run.id);
   if (ex.control !== "pause_requested") return;
   await transition(run.id, "CHECKPOINTING", { reason: "pause requested" });
-  const ckId = await saveCheckpoint(run.id, "pause", nextStep, checkpointState(run, nextStep), run.cw.tokens());
+  const ref = await takeSnapshot(run, `${run.id}-pause-${nextStep}-${Date.now().toString(36)}`);
+  const ckId = await saveCheckpoint(run.id, "pause", nextStep, checkpointState(run, nextStep, ref), run.cw.tokens());
   await emit(run.id, "checkpoint.saved", { checkpointId: ckId, nextStep, contextTokens: run.cw.tokens(), reason: "pause" });
   await transition(run.id, "PAUSED", { reason: `paused before step ${nextStep}`, actor: "human", control: null });
   throw new Suspended("paused", "execution paused");
@@ -497,8 +510,9 @@ async function loop(run, startIdx) {
       if (failedAt === -1) {
         i += group.length;
         run.cw.plan = run.steps.map(planView);
-        const ckId = await saveCheckpoint(id, "step", i, checkpointState(run, i), run.cw.tokens());
-        await emit(id, "checkpoint.saved", { checkpointId: ckId, nextStep: i, contextTokens: run.cw.tokens() });
+        const ref = await takeSnapshot(run, `${id}-step-${i}-${Date.now().toString(36)}`);
+        const ckId = await saveCheckpoint(id, "step", i, checkpointState(run, i, ref), run.cw.tokens());
+        await emit(id, "checkpoint.saved", { checkpointId: ckId, nextStep: i, contextTokens: run.cw.tokens(), workspaceRef: ref });
         await patchExec(id, { currentStep: i, contextTokens: run.cw.tokens() });
         await checkPause(run, i);
         continue;
@@ -948,4 +962,78 @@ export async function previewPlan({ task, provider, model, sourceDir, workspace 
   }
   const dag = validateDag(v.steps);
   return { classification, source, steps: v.steps, dag, errors, simulated: Boolean(adapter.simulated) };
+}
+
+// ------------------------------------------------------------------ rollback and fork
+
+export async function listCheckpoints(id) {
+  const rows = await db.select().from(checkpointsTable).where(eq(checkpointsTable.executionId, id)).orderBy(asc(checkpointsTable.createdAt));
+  return rows.map((c) => ({ id: c.id, kind: c.kind, stepIdx: c.stepIdx, nextStep: c.state?.nextStep ?? null, workspaceRef: c.state?.workspaceRef || null, tokenCount: c.tokenCount, createdAt: c.createdAt }));
+}
+
+async function loadRestorableCheckpoint(id, checkpointId) {
+  const rows = await db.select().from(checkpointsTable).where(eq(checkpointsTable.executionId, id)).orderBy(desc(checkpointsTable.createdAt));
+  const ck = checkpointId ? rows.find((c) => c.id === checkpointId) : rows.find((c) => c.state?.workspaceRef && ["step", "pause", "rollback", "fork"].includes(c.kind));
+  if (!ck) throw new Error(checkpointId ? `checkpoint ${checkpointId} not found for ${id}` : `${id} has no restorable checkpoint`);
+  if (!ck.state?.workspaceRef || !ck.state.context) throw new Error(`checkpoint ${ck.id} has no workspace snapshot (it was taken before snapshots existed, or is a ${ck.kind} record)`);
+  return ck;
+}
+
+/**
+ * Roll a PAUSED execution back to an earlier checkpoint: the workspace is restored to that checkpoint's snapshot and
+ * execution continues from that step when resumed. Only PAUSED executions can be rolled back (nothing is running).
+ */
+export async function rollbackExecution(id, checkpointId, actor = { name: "human" }) {
+  const ex = await getExecution(id);
+  if (!ex) throw new Error("execution not found");
+  if (normalizeState(ex.status) !== "PAUSED") throw new Error(`rollback requires a PAUSED execution (current state ${ex.status}); pause it first, or fork it`);
+  const ck = await loadRestorableCheckpoint(id, checkpointId);
+  const res = restoreWorkspace(ex.runDir, ck.state.workspaceRef);
+  const digest = workspaceDigest(ex.runDir);
+  const copyId = await saveCheckpoint(id, "rollback", ck.stepIdx, { ...ck.state, rolledBackFrom: ck.id }, ck.tokenCount);
+  await db.update(stepsTable).set({ status: "pending", startedAt: null, finishedAt: null }).where(and(eq(stepsTable.executionId, id), sql`${stepsTable.idx} >= ${ck.state.nextStep}`));
+  await patchExec(id, { currentStep: ck.state.nextStep });
+  await emit(id, "workspace.restored", { checkpointId: ck.id, rollbackCheckpointId: copyId, nextStep: ck.state.nextStep, workspaceRef: ck.state.workspaceRef, restoredFiles: res.restored, removedFiles: res.removed, digest, by: actor.name || "human" });
+  return { checkpointId: ck.id, nextStep: ck.state.nextStep, ...res, digest };
+}
+
+/**
+ * Fork a new execution from a checkpoint of an existing one. The fork gets its own run directory (the checkpoint's
+ * workspace on top of the original import), a copy of the ORIGINAL acceptance vault, the plan and context up to that
+ * point, and its own audit chain. Approvals are never copied. Optionally a different provider/model.
+ */
+export async function forkExecution(id, checkpointId = null, { createdBy = null, provider, model, task } = {}) {
+  const src = await getExecution(id);
+  if (!src) throw new Error("execution not found");
+  const st = normalizeState(src.status);
+  if (!TERMINAL.has(st) && st !== "PAUSED") throw new Error(`fork requires a finished or PAUSED execution (current state ${src.status})`);
+  const ck = await loadRestorableCheckpoint(id, checkpointId);
+  const newIdStr = newId("exec");
+  const runDir = cloneForFork(src.runDir, ck.state.workspaceRef, newIdStr);
+  let vault = null;
+  if (src.vault?.dir && fs.existsSync(src.vault.dir)) {
+    const dst = src.vault.dir.replace(/[^/\\]+$/, newIdStr);
+    fs.cpSync(src.vault.dir, dst, { recursive: true });
+    vault = { ...src.vault, dir: dst, copiedFrom: id };
+  }
+  const prov = provider || src.provider;
+  const cfg = { ...src.config, forkedFrom: { execution: id, checkpoint: ck.id, nextStep: ck.state.nextStep } };
+  if (provider) Object.assign(cfg, (({ fallbacks, routing }) => ({ fallbacks, routing }))(normaliseModelConfig({ provider, model })));
+  await db.insert(executions).values({
+    id: newIdStr, kind: src.kind, createdBy, task: task ? String(task).slice(0, 4000) : src.task, workspace: src.workspace, runDir, mode: src.mode, profile: src.profile,
+    provider: prov, model: provider ? model || defaultModelFor(prov) : src.model, config: cfg, status: "CREATED", classification: src.classification,
+    riskLevel: src.riskLevel, complexity: src.complexity, plan: src.plan, vault,
+  });
+  const srcSteps = await getSteps(id);
+  if (srcSteps.length) {
+    await db.insert(stepsTable).values(srcSteps.map((s) => ({
+      id: `${newIdStr}_s${s.idx}`, executionId: newIdStr, idx: s.idx, title: s.title, kind: s.kind, description: s.description, dependsOn: s.dependsOn,
+      status: s.idx < ck.state.nextStep ? "completed" : "pending", attempts: 0, result: s.idx < ck.state.nextStep ? s.result : null,
+    })));
+  }
+  await saveCheckpoint(newIdStr, "fork", ck.stepIdx, { ...ck.state, forkedFrom: { execution: id, checkpoint: ck.id } }, ck.tokenCount);
+  await emit(newIdStr, "execution.created", { task: task || src.task, workspace: src.workspace, mode: src.mode, profile: src.profile, provider: prov, model: provider ? model || defaultModelFor(prov) : src.model, config: cfg });
+  await emit(newIdStr, "execution.forked", { from: id, checkpoint: ck.id, nextStep: ck.state.nextStep, workspaceRef: ck.state.workspaceRef, digest: workspaceDigest(runDir), vaultCopied: Boolean(vault) });
+  await emit(id, "execution.forked_to", { to: newIdStr, checkpoint: ck.id });
+  return { id: newIdStr, from: id, checkpoint: ck.id, nextStep: ck.state.nextStep };
 }

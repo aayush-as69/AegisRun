@@ -205,6 +205,26 @@ export class AegisRun {
     return this.remote ? this.http("POST", `/api/executions/${id}/control`, { action: "cancel", reason }) : (await this.engine()).orchestrator.cancelExecution(id, reason);
   }
 
+  async checkpoints(id) {
+    if (this.remote) return (await this.http("GET", `/api/executions/${id}`)).checkpoints;
+    return (await this.engine()).orchestrator.listCheckpoints(id);
+  }
+
+  /** Restore a PAUSED execution's workspace to a checkpoint; it continues from there on resume(). */
+  async rollback(id, checkpointId) {
+    if (this.remote) return this.http("POST", `/api/executions/${id}/control`, { action: "rollback", checkpointId });
+    return (await this.engine()).orchestrator.rollbackExecution(id, checkpointId, { name: `local:${os.userInfo().username}` });
+  }
+
+  /** New execution continuing from a checkpoint (default: the latest). Queued; call waitLocal(id) or run a worker. */
+  async fork(id, { checkpointId, provider, model } = {}) {
+    if (this.remote) return this.http("POST", `/api/executions/${id}/fork`, { checkpointId, provider, model });
+    const e = await this.engine();
+    const f = await e.orchestrator.forkExecution(id, checkpointId || null, { createdBy: `local:${os.userInfo().username}`, provider, model });
+    await e.orchestrator.submitExecution(f.id);
+    return f;
+  }
+
   async pendingApprovals(id) {
     if (this.remote) return (await this.http("GET", "/api/approvals?status=pending")).approvals.filter((a) => !id || a.executionId === id);
     const e = await this.engine();

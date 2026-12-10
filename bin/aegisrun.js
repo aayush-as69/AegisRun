@@ -18,6 +18,10 @@ const HELP = `aegisrun <command> [options]
   logs <id> [--follow]         event timeline (from the hash-chained log)
   inspect <id>                 transitions with reasons, acceptance verdict, latest verification round
   pause <id> | resume <id> | cancel <id>
+  checkpoints <id>             checkpoints with their workspace snapshots
+  rollback <id> [checkpointId] restore a PAUSED execution to a checkpoint (default: latest); resume continues from it
+  fork <id> [checkpointId] [--provider p] [--wait]
+                               new execution continuing from a checkpoint; --wait runs it on an in-process worker
   approve <approvalId> [--reject] [--note n]
   approvals [id]               pending approvals
   verify <id>                  re-run verification on the execution's workspace now (read-only check)
@@ -38,7 +42,7 @@ const { values: opt, positionals: pos } = parseArgs({
     policy: { type: "string" }, detach: { type: "boolean" }, yes: { type: "boolean" }, follow: { type: "boolean" }, reject: { type: "boolean" },
     note: { type: "string" }, compare: { type: "string" }, format: { type: "string" }, out: { type: "string" }, repeats: { type: "string" },
     check: { type: "boolean" }, name: { type: "string" }, role: { type: "string" }, workspaces: { type: "string" }, days: { type: "string" },
-    json: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    json: { type: "boolean" }, wait: { type: "boolean" }, help: { type: "boolean", short: "h" },
   },
 });
 
@@ -194,6 +198,26 @@ async function cmd() {
       case "cancel":
         if (!a1) die(`${c} <id>`);
         return out((await h[c](a1)) ? `${c} accepted for ${a1}` : `${c} not possible in the current state`);
+      case "checkpoints": {
+        if (!a1) die("checkpoints <id>");
+        const cks = await h.checkpoints(a1);
+        return out(opt.json ? cks : cks.map((c) => `${c.id}  ${c.kind.padEnd(10)} next step ${String(c.nextStep ?? "-").padEnd(3)} ${c.workspaceRef ? c.workspaceRef.slice(0, 12) : "(no snapshot)"}  ${new Date(c.createdAt).toISOString()}`).join("\n") || "(no checkpoints)");
+      }
+      case "rollback": {
+        if (!a1) die("rollback <id> [checkpointId]");
+        const r = await h.rollback(a1, a2);
+        return out(opt.json ? r : `restored ${a1} to checkpoint ${r.checkpointId}: ${r.restored} files, ${r.removed} removed; resume continues at step ${r.nextStep}`);
+      }
+      case "fork": {
+        if (!a1) die("fork <id> [checkpointId] [--provider p] [--wait]");
+        const f = await h.fork(a1, { checkpointId: a2, provider: opt.provider, model: opt.model });
+        if (!opt.wait) return out(opt.json ? f : `forked ${f.from} at ${f.checkpoint} -> ${f.id} (continues at step ${f.nextStep}); queued`);
+        await h.startWorker();
+        const r = await h.waitLocal(f.id);
+        out(opt.json ? r : `${f.id}: ${r.status}${r.error ? ` (${r.error})` : ""}`);
+        process.exitCode = r.status === "COMPLETED" ? 0 : 1;
+        return;
+      }
       case "approvals": {
         const list = await h.pendingApprovals(a1);
         return out(opt.json ? list : list.map((a) => `${a.id}  ${a.risk.padEnd(8)} ${a.executionId}  ${a.command || a.tool}`).join("\n") || "(no pending approvals)");

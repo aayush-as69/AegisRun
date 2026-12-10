@@ -1,5 +1,5 @@
 // Context & memory engine: token budgeting, compaction, relevance-scored retrieval, long-term memory, checkpoints.
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { checkpoints, memories } from "../../db/schema.js";
 import { estimateTokens, newId, truncate } from "./util.js";
@@ -159,6 +159,13 @@ export async function saveCheckpoint(executionId, kind, stepIdx, state, tokenCou
 }
 
 export async function latestCheckpoint(executionId) {
-  const rows = await db.select().from(checkpoints).where(and(eq(checkpoints.executionId, executionId), eq(checkpoints.kind, "step"))).orderBy(desc(checkpoints.createdAt)).limit(1);
+  // Resumable checkpoints. "rollback" and "fork" copies are written when a user restores an earlier checkpoint, so the
+  // most recent resumable row is always the one to continue from.
+  const rows = await db
+    .select()
+    .from(checkpoints)
+    .where(and(eq(checkpoints.executionId, executionId), inArray(checkpoints.kind, ["step", "pause", "rollback", "fork"])))
+    .orderBy(desc(checkpoints.createdAt), desc(checkpoints.id))
+    .limit(1);
   return rows[0] || null;
 }
