@@ -4,7 +4,7 @@
 //   generatePlan(ctx) · selectTool(ctx) · generateAction(ctx, tool) · diagnoseFailure(ctx)
 //   proposeRecovery(ctx) · summarizeContext(ctx) · standalone(ctx)   (standalone = benchmark Mode A)
 // Adapters only PROPOSE. The orchestrator validates, authorizes and executes.
-import { estimateTokens, sleep } from "../util.js";
+import { estimateTokens } from "../util.js";
 import { MockAdapter } from "./mock.js";
 
 export const SYSTEM_PROMPT =
@@ -32,8 +32,14 @@ export class LLMJsonAdapter {
     const compact = allActions ? { ...rest, ledger: allActions.slice(-40).map((a) => ({ id: a.id, step: a.step, tool: a.tool, ok: a.ok, meta: a.meta })) } : rest;
     const user = `${instruction}\n\nINPUT:\n${JSON.stringify(compact)}`;
     const started = Date.now();
-    const { text, usage } = await this.complete(SYSTEM_PROMPT, user);
-    return { data: parseJson(text), usage: usage || { input: estimateTokens(user), output: estimateTokens(text), estimated: true }, latencyMs: Date.now() - started };
+    const { text, usage, model } = await this.complete(SYSTEM_PROMPT, user);
+    let data;
+    try {
+      data = parseJson(text);
+    } catch (e) {
+      throw new ProviderError(`malformed model output: ${e.message}`, { kind: "bad_response", retryable: true });
+    }
+    return { data, usage: usage || { input: estimateTokens(user), output: estimateTokens(text), estimated: true }, latencyMs: Date.now() - started, meta: { provider: this.providerId, model: model || this.model } };
   }
   generatePlan(ctx) {
     return this.ask('Produce an execution plan as {"steps":[{"title":string,"kind":one of inspect|baseline|cleanup|fix|verify|research_crustdata|research_olostep|report,"description":string,"dependsOn":[stepIndex]}]}. Max 12 steps. Use research_* kinds only if classification.needsCrustdata / needsOlostep. Never plan to edit tests.', ctx);
@@ -58,82 +64,156 @@ export class LLMJsonAdapter {
   }
 }
 
-async function postJson(url, headers, body, { retries = 2, timeoutMs = 90000 } = {}) {
-  let attempt = 0;
-  for (;;) {
-    attempt++;
-    try {
-      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
-      if ((res.status === 429 || res.status >= 500) && attempt <= retries) {
-        await sleep(800 * 2 ** attempt);
-        continue;
-      }
-      const text = await res.text();
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
-      return JSON.parse(text);
-    } catch (e) {
-      if (attempt <= retries && /fetch failed|timeout|aborted/i.test(String(e.message))) {
-        await sleep(800 * 2 ** attempt);
-        continue;
-      }
-      throw e;
-    }
+export class ProviderError extends Error {
+  constructor(message, { status = null, retryable = false, retryAfterMs = null, kind = "provider_error" } = {}) {
+    super(message);
+    this.status = status;
+    this.retryable = retryable;
+    this.retryAfterMs = retryAfterMs;
+    this.kind = kind; // auth | rate_limit | server | timeout | network | bad_request | bad_response | not_configured
   }
 }
 
+/** One HTTP attempt. Retries, backoff and fallback live in resilience.js so they are uniform across providers. */
+export async function postJson(url, headers, body, { timeoutMs = 90000 } = {}) {
+  let res;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    const timeout = /timeout|aborted/i.test(String(e?.name) + String(e?.message));
+    throw new ProviderError(`${timeout ? "timeout" : "network error"}: ${e.message}`, { retryable: true, kind: timeout ? "timeout" : "network" });
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    const ra = res.headers.get("retry-after");
+    const retryAfterMs = ra ? (Number.isFinite(Number(ra)) ? Number(ra) * 1000 : Math.max(0, Date.parse(ra) - Date.now())) : null;
+    const kind = res.status === 401 || res.status === 403 ? "auth" : res.status === 429 ? "rate_limit" : res.status >= 500 ? "server" : "bad_request";
+    throw new ProviderError(`HTTP ${res.status}: ${text.slice(0, 200)}`, { status: res.status, retryable: kind === "rate_limit" || kind === "server", retryAfterMs, kind });
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ProviderError("provider returned a non-JSON body", { kind: "bad_response", retryable: true });
+  }
+}
+
+/** OpenAI Chat Completions wire format: OpenAI, OpenRouter, Ollama (/v1), vLLM, LM Studio, other compatible servers. */
 export class OpenAICompatibleAdapter extends LLMJsonAdapter {
   constructor(options = {}) {
     super(options);
-    this.base = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
-    this.model = options.model || process.env.OPENAI_MODEL || "gpt-4o-mini";
+    this.providerId = options.providerId || "openai";
+    this.base = String(options.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+    this.model = options.model || options.defaultModel || process.env.OPENAI_MODEL || "gpt-4o-mini";
+    this.keyEnv = options.keyEnv === undefined ? "OPENAI_API_KEY" : options.keyEnv;
+    this.jsonMode = options.jsonMode !== false;
+    this.extraHeaders = options.extraHeaders || {};
   }
   async complete(system, user) {
-    if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is not configured");
-    const j = await postJson(`${this.base}/chat/completions`, { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, { model: this.model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: user }] });
-    return { text: j.choices?.[0]?.message?.content ?? "", usage: j.usage ? { input: j.usage.prompt_tokens, output: j.usage.completion_tokens } : null };
+    const key = this.keyEnv ? process.env[this.keyEnv] : null;
+    if (this.keyEnv && !key) throw new ProviderError(`${this.keyEnv} is not configured`, { kind: "not_configured" });
+    const j = await postJson(
+      `${this.base}/chat/completions`,
+      { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...this.extraHeaders },
+      { model: this.model, temperature: 0, ...(this.jsonMode ? { response_format: { type: "json_object" } } : {}), messages: [{ role: "system", content: system }, { role: "user", content: user }] },
+    );
+    const text = j.choices?.[0]?.message?.content;
+    if (typeof text !== "string") throw new ProviderError("response has no choices[0].message.content", { kind: "bad_response", retryable: true });
+    return { text, usage: j.usage ? { input: j.usage.prompt_tokens, output: j.usage.completion_tokens } : null, model: j.model || this.model };
+  }
+}
+
+/** Anthropic Messages API. */
+export class AnthropicAdapter extends LLMJsonAdapter {
+  constructor(options = {}) {
+    super(options);
+    this.providerId = "anthropic";
+    // Same convention as Anthropic's SDKs: ANTHROPIC_BASE_URL is the host root, without /v1.
+    this.base = String(options.baseUrl || process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "").replace(/\/v1$/, "");
+    this.model = options.model || process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
+    this.maxTokens = Number(options.maxTokens || process.env.ANTHROPIC_MAX_TOKENS || 4096);
+  }
+  async complete(system, user) {
+    const key = process.env.ANTHROPIC_API_KEY;
+    if (!key) throw new ProviderError("ANTHROPIC_API_KEY is not configured", { kind: "not_configured" });
+    const j = await postJson(
+      `${this.base}/v1/messages`,
+      { "x-api-key": key, "anthropic-version": "2023-06-01" },
+      { model: this.model, max_tokens: this.maxTokens, temperature: 0, system, messages: [{ role: "user", content: user }] },
+    );
+    if (!Array.isArray(j.content)) throw new ProviderError("response has no content array", { kind: "bad_response", retryable: true });
+    const text = j.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    return { text, usage: j.usage ? { input: j.usage.input_tokens, output: j.usage.output_tokens } : null, model: j.model || this.model };
   }
 }
 
 export class GeminiAdapter extends LLMJsonAdapter {
   constructor(options = {}) {
     super(options);
+    this.providerId = "gemini";
     this.model = options.model || process.env.GEMINI_MODEL || "gemini-2.0-flash";
   }
   async complete(system, user) {
-    if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is not configured");
+    if (!process.env.GEMINI_API_KEY) throw new ProviderError("GEMINI_API_KEY is not configured", { kind: "not_configured" });
     const j = await postJson(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`,
       { "x-goog-api-key": process.env.GEMINI_API_KEY },
       { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }], generationConfig: { temperature: 0, responseMimeType: "application/json" } },
     );
+    if (!Array.isArray(j.candidates)) throw new ProviderError("response has no candidates", { kind: "bad_response", retryable: true });
     const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") ?? "";
     const u = j.usageMetadata;
-    return { text, usage: u ? { input: u.promptTokenCount, output: u.candidatesTokenCount } : null };
+    return { text, usage: u ? { input: u.promptTokenCount, output: u.candidatesTokenCount } : null, model: this.model };
   }
 }
 
 // ---------- registry: add providers without touching the engine ----------
+// Capabilities are what AegisRun relies on: every adapter returns one JSON object per call (structuredOutput via
+// prompt + JSON mode where supported). contextWindow/pricing are NOT hard-coded: they vary by model and change over
+// time, so they come from configuration (see resilience.js priceFor and AEGIS_CONTEXT_WINDOW_<PROVIDER>).
 const registry = new Map();
 export function registerAdapter(id, { factory, describe }) {
   registry.set(id, { factory, describe });
 }
+const caps = (id, extra = {}) => ({
+  structuredOutput: "json-prompt", toolCalling: "harness-mediated (model proposes JSON; the harness executes)", streaming: false,
+  contextWindow: Number(process.env[`AEGIS_CONTEXT_WINDOW_${id.toUpperCase()}`]) || null, ...extra,
+});
 registerAdapter("mock", {
   factory: (o) => new MockAdapter(o),
-  describe: () => ({ id: "mock", label: "Deterministic mock (simulated model)", configured: true, simulated: true, models: ["aegis-mock-1"], envVars: [] }),
+  describe: () => ({ id: "mock", label: "Deterministic mock (simulated model)", configured: true, simulated: true, models: ["aegis-mock-1"], envVars: [], capabilities: caps("mock", { structuredOutput: "native" }) }),
 });
 registerAdapter("openai", {
-  factory: (o) => new OpenAICompatibleAdapter(o),
-  describe: () => ({ id: "openai", label: "OpenAI-compatible", configured: Boolean(process.env.OPENAI_API_KEY), simulated: false, models: [process.env.OPENAI_MODEL || "gpt-4o-mini"], envVars: ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"] }),
+  factory: (o) => new OpenAICompatibleAdapter({ ...o, providerId: "openai" }),
+  describe: () => ({ id: "openai", label: "OpenAI (or compatible via OPENAI_BASE_URL)", configured: Boolean(process.env.OPENAI_API_KEY), simulated: false, models: [process.env.OPENAI_MODEL || "gpt-4o-mini"], envVars: ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"], capabilities: caps("openai", { structuredOutput: "json_object mode" }) }),
+});
+registerAdapter("anthropic", {
+  factory: (o) => new AnthropicAdapter(o),
+  describe: () => ({ id: "anthropic", label: "Anthropic", configured: Boolean(process.env.ANTHROPIC_API_KEY), simulated: false, models: [process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5"], envVars: ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_BASE_URL"], capabilities: caps("anthropic") }),
 });
 registerAdapter("gemini", {
   factory: (o) => new GeminiAdapter(o),
-  describe: () => ({ id: "gemini", label: "Google Gemini", configured: Boolean(process.env.GEMINI_API_KEY), simulated: false, models: [process.env.GEMINI_MODEL || "gemini-2.0-flash"], envVars: ["GEMINI_API_KEY", "GEMINI_MODEL"] }),
+  describe: () => ({ id: "gemini", label: "Google Gemini", configured: Boolean(process.env.GEMINI_API_KEY), simulated: false, models: [process.env.GEMINI_MODEL || "gemini-2.0-flash"], envVars: ["GEMINI_API_KEY", "GEMINI_MODEL"], capabilities: caps("gemini", { structuredOutput: "responseMimeType application/json" }) }),
+});
+registerAdapter("openrouter", {
+  factory: (o) => new OpenAICompatibleAdapter({ ...o, providerId: "openrouter", baseUrl: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", defaultModel: process.env.OPENROUTER_MODEL }),
+  describe: () => ({ id: "openrouter", label: "OpenRouter", configured: Boolean(process.env.OPENROUTER_API_KEY && process.env.OPENROUTER_MODEL), simulated: false, models: [process.env.OPENROUTER_MODEL || "(set OPENROUTER_MODEL)"], envVars: ["OPENROUTER_API_KEY", "OPENROUTER_MODEL"], capabilities: caps("openrouter") }),
+});
+registerAdapter("ollama", {
+  factory: (o) => new OpenAICompatibleAdapter({ ...o, providerId: "ollama", baseUrl: process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434/v1", keyEnv: null, defaultModel: process.env.OLLAMA_MODEL }),
+  describe: () => ({ id: "ollama", label: "Ollama (local)", configured: Boolean(process.env.OLLAMA_MODEL), simulated: false, models: [process.env.OLLAMA_MODEL || "(set OLLAMA_MODEL)"], envVars: ["OLLAMA_BASE_URL", "OLLAMA_MODEL"], capabilities: caps("ollama") }),
+});
+registerAdapter("custom", {
+  factory: (o) => new OpenAICompatibleAdapter({ ...o, providerId: "custom", baseUrl: process.env.AEGIS_CUSTOM_LLM_BASE_URL, keyEnv: process.env.AEGIS_CUSTOM_LLM_API_KEY ? "AEGIS_CUSTOM_LLM_API_KEY" : null, defaultModel: process.env.AEGIS_CUSTOM_LLM_MODEL, jsonMode: process.env.AEGIS_CUSTOM_LLM_JSON_MODE !== "0" }),
+  describe: () => ({ id: "custom", label: "Custom OpenAI-compatible endpoint", configured: Boolean(process.env.AEGIS_CUSTOM_LLM_BASE_URL && process.env.AEGIS_CUSTOM_LLM_MODEL), simulated: false, models: [process.env.AEGIS_CUSTOM_LLM_MODEL || "(set AEGIS_CUSTOM_LLM_MODEL)"], envVars: ["AEGIS_CUSTOM_LLM_BASE_URL", "AEGIS_CUSTOM_LLM_MODEL", "AEGIS_CUSTOM_LLM_API_KEY"], capabilities: caps("custom") }),
 });
 
+/** A single provider adapter (no retries/fallback). Most callers want buildModelClient() from resilience.js. */
 export function getAdapter(provider, options = {}) {
   const r = registry.get(provider);
   if (!r) throw new Error(`unknown model provider '${provider}'`);
-  return r.factory(options);
+  const a = r.factory(options);
+  a.providerId = a.providerId || provider;
+  return a;
 }
 export const listProviders = () => [...registry.values()].map((r) => r.describe());
 export function defaultModelFor(provider) {
