@@ -198,7 +198,7 @@ export class GeminiAdapter extends LLMJsonAdapter {
   constructor(options = {}) {
     super(options);
     this.providerId = "gemini";
-    this.model = options.model || process.env.GEMINI_MODEL || "gemini-2.0-flash";
+    this.model = options.model || process.env.GEMINI_MODEL || "gemini-flash-latest";
   }
   async complete(system, user) {
     if (!process.env.GEMINI_API_KEY) throw new ProviderError("GEMINI_API_KEY is not configured", { kind: "not_configured" });
@@ -210,7 +210,8 @@ export class GeminiAdapter extends LLMJsonAdapter {
     if (!Array.isArray(j.candidates)) throw new ProviderError("response has no candidates", { kind: "bad_response", retryable: true });
     const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") ?? "";
     const u = j.usageMetadata;
-    return { text, usage: u ? { input: u.promptTokenCount, output: u.candidatesTokenCount } : null, model: this.model };
+    // Thinking models bill their reasoning as output (thoughtsTokenCount) on top of the visible answer.
+    return { text, usage: u ? { input: u.promptTokenCount, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) } : null, model: this.model };
   }
 }
 
@@ -240,7 +241,7 @@ registerAdapter("anthropic", {
 });
 registerAdapter("gemini", {
   factory: (o) => new GeminiAdapter(o),
-  describe: () => ({ id: "gemini", label: "Google Gemini", configured: Boolean(process.env.GEMINI_API_KEY), simulated: false, models: [process.env.GEMINI_MODEL || "gemini-2.0-flash"], envVars: ["GEMINI_API_KEY", "GEMINI_MODEL"], capabilities: caps("gemini", { structuredOutput: "responseMimeType application/json" }) }),
+  describe: () => ({ id: "gemini", label: "Google Gemini", configured: Boolean(process.env.GEMINI_API_KEY), simulated: false, models: [process.env.GEMINI_MODEL || "gemini-flash-latest"], envVars: ["GEMINI_API_KEY", "GEMINI_MODEL"], capabilities: caps("gemini", { structuredOutput: "responseMimeType application/json" }) }),
 });
 registerAdapter("openrouter", {
   factory: (o) => new OpenAICompatibleAdapter({ ...o, providerId: "openrouter", baseUrl: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", defaultModel: process.env.OPENROUTER_MODEL }),

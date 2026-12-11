@@ -242,3 +242,14 @@ test("cost is computed only from configured prices; otherwise unknown (null)", (
     delete process.env.AEGIS_PRICE_OPENAI_OUT_PER_MTOK;
   }
 });
+
+test("Gemini thinking tokens are counted as output", async () => {
+  process.env.GEMINI_API_KEY = "test-key";
+  try {
+    reset([{ body: { candidates: [{ content: { parts: [{ text: JSON.stringify(PLAN) }] } }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, thoughtsTokenCount: 230 } } }]);
+    const out = await getAdapter("gemini", { model: "gemini-test" }).generatePlan({});
+    assert.deepEqual(out.usage, { input: 100, output: 250 });
+  } finally {
+    delete process.env.GEMINI_API_KEY;
+  }
+});
