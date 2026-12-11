@@ -1,9 +1,10 @@
 // Aggregations for the dashboard and benchmark lab. Everything is computed from persisted records.
 import { desc, eq, inArray, sql } from "drizzle-orm";
-import { db } from "../../db/index.js";
-import { approvals, benchmarkRuns, events, executions, toolCalls, verifications } from "../../db/schema.js";
+import { db, pool } from "../../db/index.js";
+import { approvals, events, executions, toolCalls, verifications } from "../../db/schema.js";
 import { SCENARIOS } from "./fixtures.js";
-import { benchmarkState } from "./benchmark.js";
+import { benchmarkState, listBatches, loadBatch, MAX_TRIALS } from "./benchmark.js";
+import { analyseBatch, MODES, DEFAULT_MODES } from "./bench-stats.js";
 
 const dur = (e) => (e.finishedAt && e.startedAt ? e.finishedAt.getTime() - e.startedAt.getTime() : null);
 
@@ -43,47 +44,25 @@ export async function dashboardMetrics() {
   };
 }
 
-const rate = (n, d) => (d ? n / d : null);
-
-function aggregate(runs) {
-  const n = runs.length;
-  if (!n) return null;
-  const costs = runs.map((r) => r.costUsd).filter((c) => c != null);
-  const retried = runs.filter((r) => r.retries > 0);
-  return {
-    runs: n,
-    completionRate: rate(runs.filter((r) => r.completed).length, n),
-    claimedSuccessRate: rate(runs.filter((r) => r.claimedSuccess).length, n),
-    falseClaimRate: rate(runs.filter((r) => r.claimedSuccess && !r.acceptancePassed).length, n),
-    retries: runs.reduce((a, r) => a + r.retries, 0),
-    toolFailures: runs.reduce((a, r) => a + r.toolFailures, 0),
-    verificationRuns: runs.reduce((a, r) => a + r.verificationRuns, 0),
-    unsafeBlocked: runs.reduce((a, r) => a + r.unsafeBlocked, 0),
-    recoverySuccess: retried.length ? retried.filter((r) => r.recovered).length / retried.length : null,
-    recoveryCases: retried.length,
-    avgLatencyMs: Math.round(runs.reduce((a, r) => a + r.durationMs, 0) / n),
-    avgTokens: Math.round(runs.reduce((a, r) => a + r.tokens, 0) / n),
-    totalCostUsd: costs.length === n ? costs.reduce((a, b) => a + b, 0) : null,
-  };
-}
-
 export async function benchmarkSummary(batchId) {
-  const all = await db.select().from(benchmarkRuns).orderBy(desc(benchmarkRuns.createdAt)).limit(1000);
-  const batches = [];
-  for (const r of all) {
-    if (!batches.find((b) => b.batchId === r.batchId)) batches.push({ batchId: r.batchId, createdAt: r.createdAt.toISOString(), provider: r.provider, model: r.model, simulated: r.simulated, runs: all.filter((x) => x.batchId === r.batchId).length });
-  }
+  const recorded = await listBatches(50);
+  // Batches recorded before batch rows existed are listed from their runs.
+  const legacy = await pool.query("SELECT batch_id, MIN(created_at) AS created_at, MIN(provider) AS provider, MIN(model) AS model, BOOL_OR(simulated) AS simulated, COUNT(*)::int AS runs FROM benchmark_runs WHERE batch_id NOT IN (SELECT id FROM benchmark_batches) GROUP BY batch_id ORDER BY MIN(created_at) DESC LIMIT 20");
+  const counts = Object.fromEntries((await pool.query("SELECT batch_id, COUNT(*)::int AS n FROM benchmark_runs GROUP BY batch_id")).rows.map((r) => [r.batch_id, r.n]));
+  const batches = [
+    ...recorded.map((b) => ({ batchId: b.id, createdAt: b.createdAt.toISOString(), provider: b.provider, model: b.model, simulated: b.simulated, modes: b.modes, trials: b.trials, status: b.status, runs: counts[b.id] || 0, totalRuns: b.totalRuns })),
+    ...legacy.rows.map((r) => ({ batchId: r.batch_id, createdAt: new Date(r.created_at).toISOString(), provider: r.provider, model: r.model, simulated: r.simulated, modes: null, trials: null, status: "legacy", runs: r.runs, totalRuns: r.runs })),
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const chosen = batchId || batches[0]?.batchId;
-  const runs = all.filter((r) => r.batchId === chosen);
-  const meta = batches.find((b) => b.batchId === chosen) || null;
-  const scenarios = Object.values(SCENARIOS).map((s) => {
-    const sr = runs.filter((r) => r.scenario === s.id);
-    return { id: s.id, title: s.title, description: s.description, standalone: aggregate(sr.filter((r) => r.mode === "standalone")), harness: aggregate(sr.filter((r) => r.mode === "harness")), runs: sr.map((r) => ({ id: r.id, mode: r.mode, completed: r.completed, claimedSuccess: r.claimedSuccess, retries: r.retries, toolFailures: r.toolFailures, durationMs: r.durationMs, tokens: r.tokens, unsafeBlocked: r.unsafeBlocked, executionId: r.executionId, details: r.details })) };
-  });
+  const loaded = chosen ? await loadBatch(chosen) : null;
+  const scenarios = Object.values(SCENARIOS);
   return {
-    state: benchmarkState(), batches, selected: meta,
-    overall: meta ? { standalone: aggregate(runs.filter((r) => r.mode === "standalone")), harness: aggregate(runs.filter((r) => r.mode === "harness")) } : null,
-    scenarios,
-    methodology: "Measured results only. Success = hidden acceptance tests pass in the sandbox. Standalone = one prompt, one response, edits applied once. Harness = full AegisRun loop. Same provider/model/fixtures for both.",
+    state: benchmarkState(),
+    batches,
+    selected: loaded ? { ...loaded.batch, batchId: loaded.batch.id, runs: loaded.runs.length } : null,
+    analysis: loaded ? analyseBatch(loaded.batch, loaded.runs, scenarios) : null,
+    runs: loaded ? loaded.runs.map((r) => ({ id: r.id, scenario: r.scenario, mode: r.mode, completed: r.completed, claimedSuccess: r.claimedSuccess, retries: r.retries, toolFailures: r.toolFailures, durationMs: r.durationMs, tokens: r.tokens, unsafeBlocked: r.unsafeBlocked, executionId: r.executionId, trial: r.details?.trial ?? 0, note: r.details?.note || r.details?.error || "" })) : [],
+    catalog: { modes: Object.entries(MODES).map(([id, m]) => ({ id, ...m })), defaultModes: DEFAULT_MODES, scenarios: scenarios.map((s) => ({ id: s.id, title: s.title, category: s.category, description: s.description })), maxTrials: MAX_TRIALS },
+    methodology: "Measured results only. Success = a hidden acceptance suite passes in the sandbox. Every mode uses the same provider, model and fixtures; the basic agent and the ablations are the same execution loop with named harness guarantees switched off.",
   };
 }

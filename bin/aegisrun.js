@@ -2,6 +2,7 @@
 // AegisRun CLI. Uses the same engine as the web server and the SDK (src/sdk/index.js, local transport).
 import "dotenv/config";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -35,7 +36,12 @@ const HELP = `aegisrun <command> [options]
   verify <id>                  re-run verification on the execution's workspace now (read-only check)
   replay <id> [--compare id2]  replay the RECORDED events (deterministic; no model is called)
   export <id> [--format json|jsonl] [--out file]
-  benchmark [--provider p] [--repeats n]
+  bench run --provider p [--model m] [--modes a,b] [--trials n] [--scenarios a,b]
+                               run a benchmark batch (modes: standalone, agent, harness,
+                               harness-no-verification, harness-no-recovery); prints the report
+  bench list                   recorded batches
+  bench report <batchId> [--format md|json] [--out file]
+                               reproducible report; json includes every raw run row
   worker                       run a worker until Ctrl-C
   migrate [--check]            apply database migrations
   token create --name n --role viewer|operator|approver|admin [--workspaces a,b] [--days n]
@@ -48,7 +54,7 @@ const { values: opt, positionals: pos } = parseArgs({
   options: {
     config: { type: "string" }, task: { type: "string" }, workspace: { type: "string" }, provider: { type: "string" }, model: { type: "string" },
     policy: { type: "string" }, detach: { type: "boolean" }, yes: { type: "boolean" }, follow: { type: "boolean" }, reject: { type: "boolean" },
-    note: { type: "string" }, compare: { type: "string" }, format: { type: "string" }, out: { type: "string" }, repeats: { type: "string" },
+    note: { type: "string" }, compare: { type: "string" }, format: { type: "string" }, out: { type: "string" }, repeats: { type: "string" }, trials: { type: "string" }, modes: { type: "string" }, scenarios: { type: "string" },
     check: { type: "boolean" }, name: { type: "string" }, role: { type: "string" }, workspaces: { type: "string" }, days: { type: "string" },
     json: { type: "boolean" }, wait: { type: "boolean" }, stat: { type: "boolean" }, file: { type: "string" },
     branch: { type: "string" }, health: { type: "boolean" }, commit: { type: "boolean" }, message: { type: "string" }, help: { type: "boolean", short: "h" },
@@ -317,14 +323,44 @@ async function cmd() {
         } else process.stdout.write(data);
         return;
       }
+      case "bench":
       case "benchmark": {
         const b = await import("../src/lib/harness/benchmark.js");
-        if (!opt.provider) die("benchmark needs --provider (use 'mock' explicitly for the simulated provider)");
-        const { batchId, total } = await b.runBenchmark({ provider: opt.provider, repeats: Number(opt.repeats || 1) });
-        console.error(`batch ${batchId}: ${total} runs`);
-        while (b.benchmarkState().running) await new Promise((r) => setTimeout(r, 1000));
-        const { benchmarkSummary } = await import("../src/lib/harness/metrics.js");
-        return out(await benchmarkSummary(batchId));
+        const st = await import("../src/lib/harness/bench-stats.js");
+        const { SCENARIOS } = await import("../src/lib/harness/fixtures.js");
+        const sub = c === "benchmark" ? "run" : pos[1];
+        const report = async (batchId) => {
+          const loaded = await b.loadBatch(batchId);
+          if (!loaded) die(`batch '${batchId}' not found`);
+          const fmt = opt.format || (opt.json ? "json" : "md");
+          if (!["md", "json"].includes(fmt)) die("--format must be md or json");
+          const data = fmt === "json" ? JSON.stringify(st.reportJson(loaded.batch, loaded.runs, Object.values(SCENARIOS)), null, 2) + "\n" : st.reportMarkdown(loaded.batch, loaded.runs, Object.values(SCENARIOS));
+          if (opt.out) {
+            fs.writeFileSync(opt.out, data);
+            console.error(`wrote ${opt.out}`);
+          } else process.stdout.write(data);
+        };
+        if (sub === "run") {
+          if (!opt.provider) die("bench run needs --provider (use 'mock' explicitly for the simulated provider)");
+          const csv = (x) => (x ? x.split(",").map((v) => v.trim()).filter(Boolean) : undefined);
+          const res = await b.runBenchmark({ provider: opt.provider, model: opt.model, modes: csv(opt.modes), scenarios: csv(opt.scenarios), trials: Number(opt.trials || opt.repeats || 1), createdBy: `local:${os.userInfo().username}`, wait: true });
+          console.error(`batch ${res.batchId}: ${res.status}${res.error ? ` (${res.error})` : ""}`);
+          await report(res.batchId);
+          if (res.status !== "completed") process.exitCode = 1;
+          return;
+        }
+        if (sub === "list") {
+          const rows = await b.listBatches(50);
+          if (opt.json) return out(rows);
+          for (const r of rows) console.log(`${r.id}  ${r.createdAt.toISOString().slice(0, 19)}  ${r.status.padEnd(11)} ${r.provider}/${r.model}${r.simulated ? " (simulated)" : ""}  modes=${r.modes.join(",")} trials=${r.trials} runs=${r.totalRuns}`);
+          return;
+        }
+        if (sub === "report") {
+          if (!pos[2]) die("bench report needs a batch id (see: aegisrun bench list)");
+          return report(pos[2]);
+        }
+        die("usage: aegisrun bench run|list|report");
+        return;
       }
       default:
         die(`unknown command '${c}'\n\n${HELP}`);

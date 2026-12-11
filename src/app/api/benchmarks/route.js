@@ -17,8 +17,9 @@ export async function POST(req) {
   const b = await req.json().catch(() => ({}));
   if (typeof b.provider !== "string" || !b.provider) return bad("provider is required (use 'mock' explicitly for the simulated provider)");
   try {
-    return json(await runBenchmark({ scenarios: b.scenarios, repeats: b.repeats, provider: b.provider, model: b.model }), 202);
+    const list = (x) => (Array.isArray(x) ? x.filter((v) => typeof v === "string") : undefined);
+    return json(await runBenchmark({ scenarios: list(b.scenarios), modes: list(b.modes), trials: b.trials ?? b.repeats, provider: b.provider, model: typeof b.model === "string" ? b.model : undefined, createdBy: g.principal.id }), 202);
   } catch (e) {
-    return bad(e.message, 409);
+    return bad(e.message, /already running/.test(e.message) ? 409 : 400);
   }
 }

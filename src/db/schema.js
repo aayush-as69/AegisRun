@@ -179,7 +179,7 @@ export const benchmarkRuns = pgTable("benchmark_runs", {
   id: text("id").primaryKey(),
   batchId: text("batch_id").notNull(),
   scenario: text("scenario").notNull(),
-  mode: text("mode").notNull(), // standalone | harness
+  mode: text("mode").notNull(), // standalone | agent | harness | harness-no-verification | harness-no-recovery
   provider: text("provider").notNull(),
   model: text("model").notNull(),
   simulated: boolean("simulated").notNull().default(true),
@@ -197,6 +197,23 @@ export const benchmarkRuns = pgTable("benchmark_runs", {
   executionId: text("execution_id"),
   details: jsonb("details").notNull().default({}),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const benchmarkBatches = pgTable("benchmark_batches", {
+  id: text("id").primaryKey(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  simulated: boolean("simulated").notNull().default(true),
+  modes: jsonb("modes").notNull().default([]),
+  scenarios: jsonb("scenarios").notNull().default([]),
+  trials: integer("trials").notNull().default(1),
+  environment: jsonb("environment").notNull().default({}),
+  status: text("status").notNull().default("running"), // running | completed | failed | interrupted
+  error: text("error"),
+  totalRuns: integer("total_runs").notNull().default(0),
+  createdBy: text("created_by"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  finishedAt: timestamp("finished_at"),
 });
 
 // Every state change with its reason (the events table also records it, hash-chained).
