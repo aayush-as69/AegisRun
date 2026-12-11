@@ -50,6 +50,24 @@ if (dbOk) {
   run("integration", list("tests/integration"), { DATABASE_URL: url });
 }
 
+// 3. Browser end-to-end (needs a production build and Chromium; skipped with the reason otherwise).
+if (dbOk && process.env.AEGIS_E2E !== "0") {
+  const { runE2E } = await import("./run-e2e.mjs");
+  const r = await runE2E({ quiet: true });
+  if (r.skipped) {
+    console.log(`\n== e2e: SKIPPED (${r.skipped})`);
+    // In CI the browser suite is required: a skip there is a failure, never a silent pass.
+    if (process.env.CI) summary.push({ name: "e2e", tests: 0, pass: 0, fail: 1, skipped: 0, code: 1 });
+  }
+  else {
+    const n = (k) => Number(new RegExp(`^# ${k} (\\d+)`, "m").exec(r.out)?.[1] ?? 0);
+    const res = { name: "e2e", tests: n("tests"), pass: n("pass"), fail: n("fail"), skipped: n("skipped"), code: r.code };
+    summary.push(res);
+    console.log(`\n== e2e: ${res.pass}/${res.tests} passed, ${res.fail} failed, ${res.skipped} skipped`);
+    if (res.fail || r.code !== 0) for (const l of r.out.split("\n").filter((x) => /^\s*not ok |expected|actual|Error/.test(x)).slice(0, 30)) console.log(`   ${l.trim()}`);
+  }
+}
+
 const tot = summary.reduce((a, s) => ({ tests: a.tests + s.tests, pass: a.pass + s.pass, fail: a.fail + s.fail, skipped: a.skipped + s.skipped }), { tests: 0, pass: 0, fail: 0, skipped: 0 });
 console.log(`\nTOTAL: ${tot.pass}/${tot.tests} passed, ${tot.fail} failed, ${tot.skipped} skipped${dbOk ? "" : " (integration suite not run)"}`);
 process.exit(summary.some((s) => s.fail || s.code !== 0) ? 1 : 0);

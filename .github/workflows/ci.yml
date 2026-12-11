@@ -29,9 +29,13 @@ jobs:
         run: docker build -t aegisrun-sandbox:latest -f infrastructure/docker/sandbox.Dockerfile .
       - name: Migrations apply cleanly and are complete
         run: node scripts/migrate.mjs && node scripts/migrate.mjs --check
-      - name: Unit, security and integration tests
-        run: npm test
       - name: Production build
         run: npm run build
+      - name: Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+      - name: Unit, security, integration and browser end-to-end tests
+        run: npm test
+        env:
+          CI: "1"
       - name: Dependency audit (high and critical)
         run: npm audit --omit=dev --audit-level=high
