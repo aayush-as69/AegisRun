@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { AegisRun } from "../../src/sdk/index.js";
 import { detectBackend } from "../../src/lib/harness/sandbox.js";
-import { pool } from "./helpers.mjs";
+import { pool, idleQueue } from "./helpers.mjs";
 
 process.env.AEGIS_QUIET = "1";
 const sb = detectBackend(true);
@@ -27,7 +27,7 @@ const ok = repo("ok", "a + b");
 const broken = repo("broken", "a - b");
 
 test.before(async () => {
-  await pool.query("delete from jobs where status in ('queued','leased')");
+  await idleQueue();
 });
 
 test("SDK: a healthy repository completes through the acceptance gate; the original is untouched", { skip: SKIP }, async () => {

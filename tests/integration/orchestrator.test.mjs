@@ -10,7 +10,7 @@ import { createWorker } from "../../src/lib/harness/worker.js";
 import { detectBackend } from "../../src/lib/harness/sandbox.js";
 import { chainStatus } from "../../src/lib/harness/events.js";
 import { DEMO_TASKS } from "../../src/lib/harness/fixtures.js";
-import { pool, waitFor, status, TERMINAL, approveAll, states, sleep } from "./helpers.mjs";
+import { pool, waitFor, status, TERMINAL, approveAll, states, sleep, idleQueue } from "./helpers.mjs";
 
 process.env.AEGIS_QUIET = "1";
 const repair = DEMO_TASKS.find((t) => t.id === "repo-repair");
@@ -30,7 +30,7 @@ async function runToEnd(id, worker) {
 }
 
 test.before(async () => {
-  await pool.query("delete from jobs");
+  await idleQueue();
 });
 
 test("repository repair completes only through verification, with a valid audit chain", { skip: SKIP }, async () => {

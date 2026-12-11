@@ -8,7 +8,7 @@ import { detectBackend } from "../../src/lib/harness/sandbox.js";
 import { workspaceDigest } from "../../src/lib/harness/snapshot.js";
 import { chainStatus } from "../../src/lib/harness/events.js";
 import { DEMO_TASKS } from "../../src/lib/harness/fixtures.js";
-import { pool, waitFor, status, TERMINAL, approveAll, states } from "./helpers.mjs";
+import { pool, waitFor, status, TERMINAL, approveAll, states, idleQueue } from "./helpers.mjs";
 
 process.env.AEGIS_QUIET = "1";
 const sb = detectBackend(true);
@@ -24,7 +24,7 @@ const settle = (id) =>
 
 let w;
 test.before(async () => {
-  await pool.query("delete from jobs where status in ('queued','leased')");
+  await idleQueue();
   w = createWorker({ concurrency: 2, pollMs: 50 }).start();
 });
 
