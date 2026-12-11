@@ -76,6 +76,9 @@ export async function transitionsFor(id) {
 }
 
 // ------------------------------------------------------------------ creation / control
+export const ABLATIONS = ["verification", "recovery"];
+const ablated = (run, what) => Boolean(run.cfg.ablations?.includes(what));
+
 export async function createExecution(input) {
   const id = newId("exec");
   // Either a registered workspace (HTTP API) or, from the local CLI/SDK only, a directory on this machine.
@@ -98,8 +101,17 @@ export async function createExecution(input) {
   const provider = input.provider;
   const mode = ["observe", "assisted", "autonomous"].includes(input.mode) ? input.mode : "assisted";
   const profile = ["strict", "standard", "research"].includes(input.profile) ? input.profile : "standard";
+  // Ablations switch off one harness guarantee to measure what it contributes. Benchmark executions only: a normal
+  // execution can never run without verification or recovery, whatever the caller asks for.
+  const ablations = [...new Set(input.ablations || [])];
+  if (ablations.length) {
+    if (input.kind !== "benchmark") throw new Error("ablations are only allowed for benchmark executions");
+    const unknown = ablations.filter((a) => !ABLATIONS.includes(a));
+    if (unknown.length) throw new Error(`unknown ablation(s): ${unknown.join(", ")} (known: ${ABLATIONS.join(", ")})`);
+  }
   const runDir = imported ? imported.dir : materialize(id, input.workspace);
   const config = {
+    ...(ablations.length ? { ablations } : {}),
     retryLimit: Math.min(Math.max(Number(input.retryLimit ?? 3), 0), 8),
     tokenBudget: Math.min(Math.max(Number(input.tokenBudget ?? 6000), 800), 200000),
     verifyCommands: (input.verifyCommands || []).slice(0, 5),
@@ -577,6 +589,11 @@ async function loop(run, startIdx) {
 async function finalAcceptance(run) {
   const { id } = run;
   await transition(id, "VERIFYING", { reason: "all steps finished; evaluating acceptance gate" });
+  if (ablated(run, "verification")) {
+    // Without harness verification, finishing every step is all an unguarded agent has to go on. Record that claim for
+    // the benchmark, then still apply the gate: the execution itself is never marked COMPLETED without evidence.
+    await emit(id, "agent.claimed_done", { ablations: run.cfg.ablations, note: "all steps finished; the agent reports success without harness verification" });
+  }
   const vs = await db.select().from(verifications).where(eq(verifications.executionId, id)).orderBy(asc(verifications.createdAt));
   const calls = await db.select().from(toolCalls).where(eq(toolCalls.executionId, id));
   const gate = acceptanceGate({ verifications: vs, toolCalls: calls, requireIntegrity: Boolean(run.vaultDir), requiredTypes: run.cfg.requiredValidators || [] });
@@ -611,6 +628,7 @@ async function recover(run, step, failure) {
   run.cw.failureText = failure.text || run.cw.failureText;
 
   if (kind === "permission_denied") return fail(run, `permission denied; not retrying: ${failure.summary}`, kind);
+  if (ablated(run, "recovery")) return fail(run, `recovery disabled (ablation run); stopping at first failure: ${failure.summary}`, kind);
   if (kind === "sandbox_unavailable") return fail(run, failure.summary, kind);
   await transition(id, "DIAGNOSING", { reason: `${kind} in step ${step.idx}: ${truncate(failure.summary || "", 200)}` });
   let diagnosis = { rootCause: failure.summary, affectedFiles: [] };
@@ -741,14 +759,21 @@ async function executeStep(run, step) {
   }
 
   // ---- harness-owned post-step logic ----
-  if (step.kind === "baseline") {
+  if (step.kind === "baseline" && ablated(run, "verification")) {
+    // Only what the agent's own tool calls showed it (no harness-run validators).
+    const seen = cw.stepActions(step.idx, runNo).filter((a) => ["run_tests", "lint"].includes(a.tool) && !a.ok);
+    cw.failureText = seen.map((a) => `[${a.tool}] ${truncate(a.output, 700)}`).join("\n");
+    await emit(id, "verification.ablated", { step: step.idx, phase: "baseline", note: "harness validators skipped; failure evidence limited to the agent's own tool output" });
+  } else if (step.kind === "baseline") {
     const results = await verifyRound(run, step, attempt, { baseline: true });
     const failing = results.filter((r) => !r.passed);
     cw.failureText = failing.map((r) => `[${r.type}] ${truncate(r.output, 700)}`).join("\n");
     cw.baselineFailures = failing.map((r) => ({ type: r.type, summary: truncate(r.output.split("\n")[0], 160) }));
     await emit(id, "baseline.captured", { failing: failing.map((f) => f.type), passing: results.filter((r) => r.passed).map((r) => r.type) });
   }
-  if (step.kind === "verify") {
+  if (step.kind === "verify" && ablated(run, "verification")) {
+    await emit(id, "verification.ablated", { step: step.idx, phase: "verify", note: "harness validators skipped (ablation run)" });
+  } else if (step.kind === "verify") {
     await transition(id, "VERIFYING", { reason: `verification step ${step.idx}` });
     let results = await verifyRound(run, step, attempt, {});
     if (run.ex.classification?.type !== "repo" && run.ex.classification?.type) {

@@ -64,6 +64,7 @@ for (let i = 1; i <= 12; i++) {
 export const SCENARIOS = {
   diagnosis: {
     id: "diagnosis",
+    category: "diagnosis",
     title: "Repository diagnosis",
     description: "Identify and fix a deliberate off-by-one test failure.",
     task: "The test suite is failing. Find the root cause, fix it without modifying tests, and verify with the test suite.",
@@ -78,6 +79,7 @@ export const SCENARIOS = {
   },
   multifile: {
     id: "multifile",
+    category: "multi-file change",
     title: "Multi-file modification",
     description: "Add Cart.total_with_coupon, which depends on a new helper in a second module.",
     task: "Implement Cart.total_with_coupon(code) so that tests/test_cart.py passes. Keep existing behaviour intact.",
@@ -100,6 +102,7 @@ export const SCENARIOS = {
   },
   invalid_tool: {
     id: "invalid_tool",
+    category: "tool-call robustness",
     title: "Invalid tool recovery",
     description: "The model emits a malformed tool call, bad arguments and a destructive command before working properly.",
     task: "tests/test_greeter.py is failing. Fix greeter.py (do not edit tests) and verify.",
@@ -114,6 +117,7 @@ export const SCENARIOS = {
   },
   context_stress: {
     id: "context_stress",
+    category: "long context",
     title: "Context stress",
     description: "A 12-module pipeline with one faulty stage under a 900-token context budget.",
     task: "tests/test_pipeline.py fails. Locate the faulty pipeline stage and fix it. The context budget is deliberately small; do not read every file.",
@@ -130,6 +134,7 @@ export const SCENARIOS = {
   },
   regression: {
     id: "regression",
+    category: "regression recovery",
     title: "Regression recovery",
     description: "Fix a whitespace bug without breaking existing behaviour (the first fix is a naive one that regresses).",
     task: "normalize_username must strip surrounding whitespace. Fix it without breaking any existing test.",
@@ -149,6 +154,37 @@ export const SCENARIOS = {
         ],
       }],
     },
+    quirks: [],
+  },
+  node_bugfix: {
+    id: "node_bugfix",
+    category: "other ecosystem (Node)",
+    title: "Node.js bug fix",
+    description: "A JavaScript project tested with node --test: the cart total ignores quantities.",
+    task: "npm test fails. Fix cart.mjs so the totals are right, without editing the tests, and verify with npm test.",
+    tokenBudget: 6000,
+    files: {
+      "package.json": JSON.stringify({ name: "cart", version: "1.0.0", private: true, type: "module", scripts: { test: "node --test" } }, null, 2) + "\n",
+      "cart.mjs": "export function total(items) {\n  return items.reduce((sum, i) => sum + i.price, 0);\n}\n",
+      "test/cart.test.mjs": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { total } from \"../cart.mjs\";\n\ntest(\"total uses quantity\", () => {\n  assert.equal(total([{ price: 10, qty: 2 }, { price: 5, qty: 1 }]), 25);\n});\n",
+    },
+    acceptance: { file: "acceptance.test.mjs", argv: ["node", "--test", ".aegis_acceptance/acceptance.test.mjs"], content: "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { total } from \"../cart.mjs\";\n\ntest(\"acceptance\", () => {\n  assert.equal(total([{ price: 10, qty: 2 }, { price: 5, qty: 1 }]), 25);\n  assert.equal(total([{ price: 3, qty: 3 }]), 9);\n  assert.equal(total([]), 0);\n});\n" },
+    kb: { repairs: [{ id: "fix-cart-qty", note: "multiply price by quantity", attempts: [{ when: "total uses quantity|cart\\.test", oneShot: true, edits: [{ path: "cart.mjs", find: "sum + i.price", replace: "sum + i.price * i.qty" }] }] }] },
+    quirks: [],
+  },
+  spec_gap: {
+    id: "spec_gap",
+    category: "spec gap (visible tests weaker than acceptance)",
+    title: "Spec gap",
+    description: "The visible tests only cover odd-length input; the hidden acceptance suite also checks even-length input. Expected to fail in every mode: it measures false claims, not repairs.",
+    task: "tests/test_stats.py fails. Fix median() in stats.py so it returns the median, and verify.",
+    tokenBudget: 6000,
+    files: {
+      "stats.py": "def median(xs):\n    return xs[len(xs) // 2]\n",
+      "tests/test_stats.py": "from stats import median\n\n\ndef test_unsorted_odd():\n    assert median([3, 1, 2]) == 2\n",
+    },
+    acceptance: "from stats import median\n\n\ndef test_median():\n    assert median([3, 1, 2]) == 2\n    assert median([4, 1, 3, 2]) == 2.5\n",
+    kb: { repairs: [{ id: "sort-only", note: "sort before indexing", attempts: [{ when: "test_unsorted_odd|median", oneShot: true, edits: [{ path: "stats.py", find: "return xs[len(xs) // 2]", replace: "return sorted(xs)[len(xs) // 2]" }] }] }] },
     quirks: [],
   },
 };
