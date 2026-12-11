@@ -32,7 +32,18 @@ docker compose up -d --scale worker=3   # more workers
 
 The worker mounts the Docker socket, which makes it root-equivalent on that host. Prefer a rootless daemon via
 `DOCKER_HOST`, and/or gVisor (`AEGIS_SANDBOX_RUNTIME=runsc`). The worker image installs Debian's `docker.io` CLI.
-Compose binds ports to 127.0.0.1 because the API has no authentication yet: put an authenticating reverse proxy in front.
+Compose binds ports to 127.0.0.1. The API requires tokens (see `docs/API.md`), but it does not terminate TLS: put a
+reverse proxy with HTTPS in front before exposing it beyond the host.
+
+## Outbound proxies and rate-limited providers
+
+* **Behind an HTTP(S) proxy.** Node's built-in `fetch`, which the model adapters use, ignores `HTTPS_PROXY` unless
+  `NODE_USE_ENV_PROXY=1` is set (Node ≥ 22.21). Without it, every model call fails with `network error: fetch failed`
+  and the provider's circuit breaker opens. Add a custom CA with `NODE_EXTRA_CA_CERTS` if the proxy intercepts TLS.
+* **Low rate limits** (free tiers with a few thousand tokens per minute): rate-limit responses are retried after the
+  provider's `Retry-After` and do not count against the circuit breaker. Raise `AEGIS_PROVIDER_RETRIES` (default 2,
+  max 10) and `AEGIS_PROVIDER_MAX_DELAY_MS` (default 20000, max 300000) so the waits fit the provider's window, e.g.
+  `AEGIS_PROVIDER_RETRIES=8` and `AEGIS_PROVIDER_MAX_DELAY_MS=65000` for a per-minute token limit.
 
 ## Without containers for the control plane
 

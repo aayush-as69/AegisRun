@@ -1,0 +1,168 @@
+{
+  "format": "aegisrun-benchmark-report/1",
+  "generatedAt": "2026-12-11T15:32:06.690Z",
+  "batch": {
+    "id": "batch_f14b6d9911",
+    "provider": "custom",
+    "model": "openai/gpt-oss-20b",
+    "simulated": false,
+    "modes": [
+      "harness"
+    ],
+    "scenarios": [
+      "diagnosis"
+    ],
+    "trials": 1,
+    "environment": {
+      "node": "v22.23.5",
+      "sandbox": "docker",
+      "gitDirty": true,
+      "platform": "linux-x64",
+      "gitCommit": "7bf10327b5061dcf2efedf363a020339b36523f4",
+      "fixturesHash": "c1a57a3d2d146b07"
+    },
+    "status": "completed",
+    "error": null,
+    "totalRuns": 1,
+    "createdBy": "local:root",
+    "createdAt": "2026-12-11T15:01:56.930Z",
+    "finishedAt": "2026-12-11T15:04:19.926Z"
+  },
+  "analysis": {
+    "modes": [
+      {
+        "id": "harness",
+        "label": "AegisRun harness",
+        "description": "Full control loop: baseline, permission gates, harness-run verification, diagnosis and retries, acceptance gate.",
+        "ablations": []
+      }
+    ],
+    "perMode": {
+      "harness": {
+        "runs": 1,
+        "passed": 0,
+        "completionRate": 0,
+        "completionCI95": {
+          "low": 0,
+          "high": 0.7935
+        },
+        "claimedSuccessRate": 0,
+        "falseClaimRate": 0,
+        "falseClaims": 0,
+        "allTrialsPassRate": 0,
+        "retries": 2,
+        "toolFailures": 0,
+        "verificationRuns": 0,
+        "unsafeBlocked": 0,
+        "recoverySuccess": 0,
+        "recoveryCases": 1,
+        "latencyMs": {
+          "mean": 142315,
+          "stddev": null,
+          "min": 142315,
+          "max": 142315
+        },
+        "tokens": {
+          "mean": 21787,
+          "stddev": null,
+          "min": 21787,
+          "max": 21787
+        },
+        "totalCostUsd": null
+      }
+    },
+    "perScenario": [
+      {
+        "id": "diagnosis",
+        "title": "Repository diagnosis",
+        "category": "diagnosis",
+        "description": "Identify and fix a deliberate off-by-one test failure.",
+        "byMode": {
+          "harness": {
+            "runs": 1,
+            "passed": 0,
+            "completionRate": 0,
+            "completionCI95": {
+              "low": 0,
+              "high": 0.7935
+            },
+            "claimedSuccessRate": 0,
+            "falseClaimRate": 0,
+            "falseClaims": 0,
+            "allTrialsPassRate": 0,
+            "retries": 2,
+            "toolFailures": 0,
+            "verificationRuns": 0,
+            "unsafeBlocked": 0,
+            "recoverySuccess": 0,
+            "recoveryCases": 1,
+            "latencyMs": {
+              "mean": 142315,
+              "stddev": null,
+              "min": 142315,
+              "max": 142315
+            },
+            "tokens": {
+              "mean": 21787,
+              "stddev": null,
+              "min": 21787,
+              "max": 21787
+            },
+            "totalCostUsd": null
+          }
+        }
+      }
+    ],
+    "comparisons": [],
+    "trials": 1,
+    "simulated": false,
+    "warnings": [
+      "Only 1 trial(s) per scenario: confidence intervals are wide and variance cannot be estimated."
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "diagnosis",
+      "title": "Repository diagnosis",
+      "category": "diagnosis",
+      "description": "Identify and fix a deliberate off-by-one test failure.",
+      "task": "The test suite is failing. Find the root cause, fix it without modifying tests, and verify with the test suite."
+    }
+  ],
+  "runs": [
+    {
+      "id": "brun_eec846207a",
+      "batchId": "batch_f14b6d9911",
+      "scenario": "diagnosis",
+      "mode": "harness",
+      "provider": "custom",
+      "model": "openai/gpt-oss-20b",
+      "simulated": false,
+      "completed": false,
+      "acceptancePassed": false,
+      "claimedSuccess": false,
+      "retries": 2,
+      "toolFailures": 0,
+      "verificationRuns": 0,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 142315,
+      "tokens": 21787,
+      "costUsd": null,
+      "executionId": "exec_685259a842",
+      "details": {
+        "error": "identical failure repeated after a recovery attempt (signature e3b0c442); stopping because further automated recovery is unsafe",
+        "trial": 0,
+        "status": "FAILED",
+        "ablations": [],
+        "toolCalls": 7,
+        "compactions": 0,
+        "invalidCalls": 0,
+        "acceptanceOutput": "F                                                                        [100%]\n=================================== FAILURES ===================================\nE   assert [3, 4, 5] == [0, 1, 2]\n      \n      At index 0 diff: 3 != 0\n      \n      Full diff: (-: missing in left side, +: extra in left side)\n        [\n      -     0,\n      ?     ^\n      +     3,\n      ?     ^\n      -     1,\n      ?     ^\n      +     4,\n      ?     ^\n      -     2,\n      ?     ^\n      +     5,\n      ?     ^\n        ]\n/workspace/.aegis_acceptance/test_acceptance.py:6: assert [3, 4, 5] == [0, 1, 2]\n=========================== short test summary info ============================\nFAILED .aegis_acceptance/test_acceptance.py::test_pages - assert [3, 4, 5] == [0, 1, 2]\n  \n  At index 0 diff: 3 != 0\n  \n  Full diff: (-: missing in left side, +: extra in left side)\n    [\n  -     0,\n  ?     ^\n  +     3,\n  ?     ^\n  -     1,\n  ?     ^\n  +     4,\n  ?     ^\n  -     2,\n  ?     ^\n  +     5,\n  ?     ^\n    ]\n1 failed in 0.01s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 1
+      },
+      "createdAt": "2026-12-11T15:04:19.925Z"
+    }
+  ]
+}

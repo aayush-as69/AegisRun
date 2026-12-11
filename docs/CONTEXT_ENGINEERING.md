@@ -31,8 +31,10 @@ results: [`docs/benchmarks/results/context_before_after.json`](benchmarks/result
 
 **What this does not show.** The mock model does not read tool descriptions, so identical outcomes here prove the
 harness still works with the smaller context, not that a real model chooses and fills tools as well from the compact
-form. That needs a real-provider benchmark (`aegisrun bench run --provider <id> --trials 5`), which has not been run
-here because no API keys were available. Token counts are estimates (about 4 characters per token).
+form. The first real-model runs ([`REAL_MODEL_PILOT.md`](benchmarks/REAL_MODEL_PILOT.md)) showed that step scoping
+needs a stated purpose for each step: without one, a model tried to fix the bug in the baseline step through `shell`.
+Each step now carries a one-line contract, after which two real-model harness runs completed. A full real-model
+comparison with and without these changes has not been run. Token counts are estimates (about 4 characters per token).
 
 ## Safety properties
 

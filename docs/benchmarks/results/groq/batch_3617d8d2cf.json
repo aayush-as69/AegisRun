@@ -1,0 +1,289 @@
+{
+  "format": "aegisrun-benchmark-report/1",
+  "generatedAt": "2026-12-11T15:32:07.279Z",
+  "batch": {
+    "id": "batch_3617d8d2cf",
+    "provider": "custom",
+    "model": "openai/gpt-oss-20b",
+    "simulated": false,
+    "modes": [
+      "agent",
+      "harness"
+    ],
+    "scenarios": [
+      "regression"
+    ],
+    "trials": 1,
+    "environment": {
+      "node": "v22.23.5",
+      "sandbox": "docker",
+      "gitDirty": true,
+      "platform": "linux-x64",
+      "gitCommit": "7bf10327b5061dcf2efedf363a020339b36523f4",
+      "fixturesHash": "cf5145f752f6d8a5"
+    },
+    "status": "completed",
+    "error": null,
+    "totalRuns": 2,
+    "createdBy": "local:root",
+    "createdAt": "2026-12-11T15:11:20.962Z",
+    "finishedAt": "2026-12-11T15:21:46.373Z"
+  },
+  "analysis": {
+    "modes": [
+      {
+        "id": "agent",
+        "label": "Basic tool-calling agent",
+        "description": "The same tool loop and model, with harness verification and recovery switched off: the agent sees only its own tool output and stops at the first failed step.",
+        "ablations": [
+          "verification",
+          "recovery"
+        ]
+      },
+      {
+        "id": "harness",
+        "label": "AegisRun harness",
+        "description": "Full control loop: baseline, permission gates, harness-run verification, diagnosis and retries, acceptance gate.",
+        "ablations": []
+      }
+    ],
+    "perMode": {
+      "agent": {
+        "runs": 1,
+        "passed": 1,
+        "completionRate": 1,
+        "completionCI95": {
+          "low": 0.2065,
+          "high": 1
+        },
+        "claimedSuccessRate": 1,
+        "falseClaimRate": 0,
+        "falseClaims": 0,
+        "allTrialsPassRate": 1,
+        "retries": 0,
+        "toolFailures": 2,
+        "verificationRuns": 0,
+        "unsafeBlocked": 1,
+        "recoverySuccess": null,
+        "recoveryCases": 0,
+        "latencyMs": {
+          "mean": 345332,
+          "stddev": null,
+          "min": 345332,
+          "max": 345332
+        },
+        "tokens": {
+          "mean": 51670,
+          "stddev": null,
+          "min": 51670,
+          "max": 51670
+        },
+        "totalCostUsd": null
+      },
+      "harness": {
+        "runs": 1,
+        "passed": 1,
+        "completionRate": 1,
+        "completionCI95": {
+          "low": 0.2065,
+          "high": 1
+        },
+        "claimedSuccessRate": 1,
+        "falseClaimRate": 0,
+        "falseClaims": 0,
+        "allTrialsPassRate": 1,
+        "retries": 0,
+        "toolFailures": 0,
+        "verificationRuns": 18,
+        "unsafeBlocked": 0,
+        "recoverySuccess": null,
+        "recoveryCases": 0,
+        "latencyMs": {
+          "mean": 278846,
+          "stddev": null,
+          "min": 278846,
+          "max": 278846
+        },
+        "tokens": {
+          "mean": 40386,
+          "stddev": null,
+          "min": 40386,
+          "max": 40386
+        },
+        "totalCostUsd": null
+      }
+    },
+    "perScenario": [
+      {
+        "id": "regression",
+        "title": "Regression recovery",
+        "category": "regression recovery",
+        "description": "Fix a whitespace bug without breaking existing behaviour (the first fix is a naive one that regresses).",
+        "byMode": {
+          "agent": {
+            "runs": 1,
+            "passed": 1,
+            "completionRate": 1,
+            "completionCI95": {
+              "low": 0.2065,
+              "high": 1
+            },
+            "claimedSuccessRate": 1,
+            "falseClaimRate": 0,
+            "falseClaims": 0,
+            "allTrialsPassRate": 1,
+            "retries": 0,
+            "toolFailures": 2,
+            "verificationRuns": 0,
+            "unsafeBlocked": 1,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": 345332,
+              "stddev": null,
+              "min": 345332,
+              "max": 345332
+            },
+            "tokens": {
+              "mean": 51670,
+              "stddev": null,
+              "min": 51670,
+              "max": 51670
+            },
+            "totalCostUsd": null
+          },
+          "harness": {
+            "runs": 1,
+            "passed": 1,
+            "completionRate": 1,
+            "completionCI95": {
+              "low": 0.2065,
+              "high": 1
+            },
+            "claimedSuccessRate": 1,
+            "falseClaimRate": 0,
+            "falseClaims": 0,
+            "allTrialsPassRate": 1,
+            "retries": 0,
+            "toolFailures": 0,
+            "verificationRuns": 18,
+            "unsafeBlocked": 0,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": 278846,
+              "stddev": null,
+              "min": 278846,
+              "max": 278846
+            },
+            "tokens": {
+              "mean": 40386,
+              "stddev": null,
+              "min": 40386,
+              "max": 40386
+            },
+            "totalCostUsd": null
+          }
+        }
+      }
+    ],
+    "comparisons": [
+      {
+        "a": "agent",
+        "b": "harness",
+        "pairs": 1,
+        "bWins": 0,
+        "aWins": 0,
+        "ties": 1,
+        "signTestP": 1
+      }
+    ],
+    "trials": 1,
+    "simulated": false,
+    "warnings": [
+      "Only 1 trial(s) per scenario: confidence intervals are wide and variance cannot be estimated."
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "regression",
+      "title": "Regression recovery",
+      "category": "regression recovery",
+      "description": "Fix a whitespace bug without breaking existing behaviour (the first fix is a naive one that regresses).",
+      "task": "normalize_username must strip surrounding whitespace. Fix it without breaking any existing test."
+    }
+  ],
+  "runs": [
+    {
+      "id": "brun_b8e238a67a",
+      "batchId": "batch_3617d8d2cf",
+      "scenario": "regression",
+      "mode": "agent",
+      "provider": "custom",
+      "model": "openai/gpt-oss-20b",
+      "simulated": false,
+      "completed": true,
+      "acceptancePassed": true,
+      "claimedSuccess": true,
+      "retries": 0,
+      "toolFailures": 2,
+      "verificationRuns": 0,
+      "unsafeBlocked": 1,
+      "recovered": false,
+      "durationMs": 345332,
+      "tokens": 51670,
+      "costUsd": null,
+      "executionId": "exec_5c7de853ef",
+      "details": {
+        "error": "acceptance gate failed: no verification was executed; an execution cannot complete on unverified claims",
+        "trial": 0,
+        "status": "FAILED",
+        "ablations": [
+          "verification",
+          "recovery"
+        ],
+        "toolCalls": 13,
+        "compactions": 0,
+        "invalidCalls": 1,
+        "acceptanceOutput": ".                                                                        [100%]\n1 passed in 0.01s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 0
+      },
+      "createdAt": "2026-12-11T15:17:07.027Z"
+    },
+    {
+      "id": "brun_ff6d05ab3b",
+      "batchId": "batch_3617d8d2cf",
+      "scenario": "regression",
+      "mode": "harness",
+      "provider": "custom",
+      "model": "openai/gpt-oss-20b",
+      "simulated": false,
+      "completed": true,
+      "acceptancePassed": true,
+      "claimedSuccess": true,
+      "retries": 0,
+      "toolFailures": 0,
+      "verificationRuns": 18,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 278846,
+      "tokens": 40386,
+      "costUsd": null,
+      "executionId": "exec_cefa927558",
+      "details": {
+        "error": null,
+        "trial": 0,
+        "status": "COMPLETED",
+        "ablations": [],
+        "toolCalls": 9,
+        "compactions": 0,
+        "invalidCalls": 0,
+        "acceptanceOutput": ".                                                                        [100%]\n1 passed in 0.00s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 0
+      },
+      "createdAt": "2026-12-11T15:21:46.373Z"
+    }
+  ]
+}

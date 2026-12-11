@@ -85,7 +85,7 @@ For real-model numbers, configure a provider (`OPENAI_API_KEY`, `ANTHROPIC_API_K
 
 ## Not covered
 
-* Real-provider batches: none have been run in this repository (no API keys were available).
+* A full real-provider batch: only a 7-run pilot on Groq's free tier has been run ([`REAL_MODEL_PILOT.md`](REAL_MODEL_PILOT.md)).
 * More categories from the roadmap (security traps, dependency upgrades, flaky tests, long multi-step tasks).
 * Ablations of context compaction, test protection and the permission engine (only verification and recovery are
   ablatable today).

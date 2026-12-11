@@ -18,6 +18,16 @@ Files: `src/lib/harness/adapters/index.js` (adapters + registry), `adapters/resi
 The real adapters were tested against recorded request/response shapes, **not** against the live services (no
 credentials in the development environment).
 
+Hosted OpenAI-compatible APIs work through `custom`. Example, Groq (tested live with `openai/gpt-oss-120b`):
+
+```
+AEGIS_CUSTOM_LLM_BASE_URL=https://api.groq.com/openai/v1
+AEGIS_CUSTOM_LLM_MODEL=openai/gpt-oss-120b
+AEGIS_CUSTOM_LLM_API_KEY=gsk_...
+AEGIS_PROVIDER_RETRIES=8              # free tiers allow a few thousand tokens per minute
+AEGIS_PROVIDER_MAX_DELAY_MS=65000
+```
+
 ## The adapter contract
 
 An adapter extends `LLMJsonAdapter` and implements one method:

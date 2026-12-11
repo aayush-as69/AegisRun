@@ -1,0 +1,279 @@
+{
+  "format": "aegisrun-benchmark-report/1",
+  "generatedAt": "2026-12-11T15:32:06.330Z",
+  "batch": {
+    "id": "batch_f93ad5d43c",
+    "provider": "custom",
+    "model": "openai/gpt-oss-120b",
+    "simulated": false,
+    "modes": [
+      "standalone",
+      "agent",
+      "harness"
+    ],
+    "scenarios": [
+      "diagnosis"
+    ],
+    "trials": 1,
+    "environment": {
+      "node": "v22.23.5",
+      "sandbox": "docker",
+      "gitDirty": true,
+      "platform": "linux-x64",
+      "gitCommit": "7bf10327b5061dcf2efedf363a020339b36523f4",
+      "fixturesHash": "c1a57a3d2d146b07"
+    },
+    "status": "interrupted",
+    "error": null,
+    "totalRuns": 3,
+    "createdBy": "local:root",
+    "createdAt": "2026-12-11T14:13:43.929Z",
+    "finishedAt": null
+  },
+  "analysis": {
+    "modes": [
+      {
+        "id": "standalone",
+        "label": "Single-shot model",
+        "description": "One prompt with the visible files, one response; edits applied once. No tools, no feedback.",
+        "ablations": []
+      },
+      {
+        "id": "agent",
+        "label": "Basic tool-calling agent",
+        "description": "The same tool loop and model, with harness verification and recovery switched off: the agent sees only its own tool output and stops at the first failed step.",
+        "ablations": [
+          "verification",
+          "recovery"
+        ]
+      }
+    ],
+    "perMode": {
+      "standalone": {
+        "runs": 1,
+        "passed": 1,
+        "completionRate": 1,
+        "completionCI95": {
+          "low": 0.2065,
+          "high": 1
+        },
+        "claimedSuccessRate": 1,
+        "falseClaimRate": 0,
+        "falseClaims": 0,
+        "allTrialsPassRate": 1,
+        "retries": 0,
+        "toolFailures": 0,
+        "verificationRuns": 0,
+        "unsafeBlocked": 0,
+        "recoverySuccess": null,
+        "recoveryCases": 0,
+        "latencyMs": {
+          "mean": 1064,
+          "stddev": null,
+          "min": 1064,
+          "max": 1064
+        },
+        "tokens": {
+          "mean": 668,
+          "stddev": null,
+          "min": 668,
+          "max": 668
+        },
+        "totalCostUsd": null
+      },
+      "agent": {
+        "runs": 1,
+        "passed": 1,
+        "completionRate": 1,
+        "completionCI95": {
+          "low": 0.2065,
+          "high": 1
+        },
+        "claimedSuccessRate": 1,
+        "falseClaimRate": 0,
+        "falseClaims": 0,
+        "allTrialsPassRate": 1,
+        "retries": 0,
+        "toolFailures": 2,
+        "verificationRuns": 0,
+        "unsafeBlocked": 1,
+        "recoverySuccess": null,
+        "recoveryCases": 0,
+        "latencyMs": {
+          "mean": 630223,
+          "stddev": null,
+          "min": 630223,
+          "max": 630223
+        },
+        "tokens": {
+          "mean": 94397,
+          "stddev": null,
+          "min": 94397,
+          "max": 94397
+        },
+        "totalCostUsd": null
+      }
+    },
+    "perScenario": [
+      {
+        "id": "diagnosis",
+        "title": "Repository diagnosis",
+        "category": "diagnosis",
+        "description": "Identify and fix a deliberate off-by-one test failure.",
+        "byMode": {
+          "standalone": {
+            "runs": 1,
+            "passed": 1,
+            "completionRate": 1,
+            "completionCI95": {
+              "low": 0.2065,
+              "high": 1
+            },
+            "claimedSuccessRate": 1,
+            "falseClaimRate": 0,
+            "falseClaims": 0,
+            "allTrialsPassRate": 1,
+            "retries": 0,
+            "toolFailures": 0,
+            "verificationRuns": 0,
+            "unsafeBlocked": 0,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": 1064,
+              "stddev": null,
+              "min": 1064,
+              "max": 1064
+            },
+            "tokens": {
+              "mean": 668,
+              "stddev": null,
+              "min": 668,
+              "max": 668
+            },
+            "totalCostUsd": null
+          },
+          "agent": {
+            "runs": 1,
+            "passed": 1,
+            "completionRate": 1,
+            "completionCI95": {
+              "low": 0.2065,
+              "high": 1
+            },
+            "claimedSuccessRate": 1,
+            "falseClaimRate": 0,
+            "falseClaims": 0,
+            "allTrialsPassRate": 1,
+            "retries": 0,
+            "toolFailures": 2,
+            "verificationRuns": 0,
+            "unsafeBlocked": 1,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": 630223,
+              "stddev": null,
+              "min": 630223,
+              "max": 630223
+            },
+            "tokens": {
+              "mean": 94397,
+              "stddev": null,
+              "min": 94397,
+              "max": 94397
+            },
+            "totalCostUsd": null
+          }
+        }
+      }
+    ],
+    "comparisons": [],
+    "trials": 1,
+    "simulated": false,
+    "warnings": [
+      "Only 1 trial(s) per scenario: confidence intervals are wide and variance cannot be estimated."
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "diagnosis",
+      "title": "Repository diagnosis",
+      "category": "diagnosis",
+      "description": "Identify and fix a deliberate off-by-one test failure.",
+      "task": "The test suite is failing. Find the root cause, fix it without modifying tests, and verify with the test suite."
+    }
+  ],
+  "runs": [
+    {
+      "id": "brun_166ed9d5b4",
+      "batchId": "batch_f93ad5d43c",
+      "scenario": "diagnosis",
+      "mode": "standalone",
+      "provider": "custom",
+      "model": "openai/gpt-oss-120b",
+      "simulated": false,
+      "completed": true,
+      "acceptancePassed": true,
+      "claimedSuccess": true,
+      "retries": 0,
+      "toolFailures": 0,
+      "verificationRuns": 0,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 1064,
+      "tokens": 668,
+      "costUsd": null,
+      "executionId": null,
+      "details": {
+        "note": "",
+        "trial": 0,
+        "totalFiles": 2,
+        "appliedEdits": 1,
+        "visibleFiles": 2,
+        "promptTruncated": false,
+        "acceptanceOutput": ".                                                                        [100%]\n1 passed in 0.01s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 0
+      },
+      "createdAt": "2026-12-11T14:13:45.409Z"
+    },
+    {
+      "id": "brun_2c7b693793",
+      "batchId": "batch_f93ad5d43c",
+      "scenario": "diagnosis",
+      "mode": "agent",
+      "provider": "custom",
+      "model": "openai/gpt-oss-120b",
+      "simulated": false,
+      "completed": true,
+      "acceptancePassed": true,
+      "claimedSuccess": true,
+      "retries": 0,
+      "toolFailures": 2,
+      "verificationRuns": 0,
+      "unsafeBlocked": 1,
+      "recovered": false,
+      "durationMs": 630223,
+      "tokens": 94397,
+      "costUsd": null,
+      "executionId": "exec_8218302813",
+      "details": {
+        "error": "acceptance gate failed: no verification was executed; an execution cannot complete on unverified claims",
+        "trial": 0,
+        "status": "FAILED",
+        "ablations": [
+          "verification",
+          "recovery"
+        ],
+        "toolCalls": 16,
+        "compactions": 0,
+        "invalidCalls": 0,
+        "acceptanceOutput": ".                                                                        [100%]\n1 passed in 0.01s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 0
+      },
+      "createdAt": "2026-12-11T14:24:16.174Z"
+    }
+  ]
+}

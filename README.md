@@ -50,7 +50,7 @@ drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 | Token budget (`BUDGET_EXCEEDED`) | ✅ |
 | Workspace snapshot per checkpoint, rollback (paused runs), fork from any checkpoint | ✅ |
 | API auth: hashed tokens, 4 roles, workspace scoping, ownership, rate limits | ✅ |
-| Providers: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, custom; routing, retries, circuit breakers, explicit fallbacks, cost from configured prices | ✅ contract-tested; ⚠️ not tested live (no keys) |
+| Providers: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, custom; routing, retries, circuit breakers, explicit fallbacks, cost from configured prices | ✅ contract-tested; custom (OpenAI-compatible) tested live against Groq; others not tested live |
 | JavaScript SDK (local + remote), CLI, `aegisrun.yaml`, local repo import | ✅ |
 | Verification: Python, Node (npm scripts), Go run for real; Rust/Java/C wired but toolchains not in the image; tests, runner configs and `package.json` scripts sealed | ✅ / ⚠️ |
 | Git workflows: diff viewer, patch export, apply verified changes to your repo on a branch (never pushes), PR body, GitHub import | ✅ |
@@ -147,7 +147,10 @@ because verification is only as strong as the repository's own tests.
 
 What it does not show: anything about a real LLM. **The mock model is scripted** and knows each fixture's repair, so
 trials are identical copies; the confidence intervals and p-values in the report overstate certainty for that reason.
-No real-provider batch has been run (no API keys were available). Methodology:
+A first real-model pilot (Groq, `gpt-oss-20b` and `gpt-oss-120b`, 7 runs on two scenarios, limited by a free-tier
+quota) completed with the harness and exposed five issues, now fixed:
+[`docs/benchmarks/REAL_MODEL_PILOT.md`](docs/benchmarks/REAL_MODEL_PILOT.md). A full real-model batch has not been
+run. Methodology:
 [`docs/benchmarks/METHODOLOGY.md`](docs/benchmarks/METHODOLOGY.md).
 
 ## Security model

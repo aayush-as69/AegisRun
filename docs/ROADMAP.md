@@ -41,7 +41,7 @@ automated tests in this repository. "Partial" says exactly what exists. Nothing 
 
 | Item | Status |
 |---|---|
-| Providers: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, custom OpenAI-compatible, mock (explicit only) | **Done** (contract-tested against recorded shapes; not tested live — no keys) |
+| Providers: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, custom OpenAI-compatible, mock (explicit only) | **Done** (contract-tested against recorded shapes; `custom` tested live against Groq — see `docs/benchmarks/REAL_MODEL_PILOT.md`; the others not tested live) |
 | Capability listing, per-role routing, explicit fallbacks, circuit breakers, retries + Retry-After, cost tracking from configured prices, provider failures in the trace | **Done** |
 | Live provider health probes, automatic context-window/pricing discovery, streaming | **Not started** (prices/windows are configuration by design) |
 | Context layers, provider-aware token accounting, hierarchical summaries, provenance | **Not started** (existing compaction kept) |
@@ -69,7 +69,7 @@ automated tests in this repository. "Partial" says exactly what exists. Nothing 
 |---|---|
 | Hash-chained audit with tamper detection, JSON export | **Done** (pre-existing), now with unique `(execution, seq)` |
 | JSONL export, searchable traces, OpenTelemetry, external anchoring, replay | **Not started** |
-| Benchmark Lab 2.0 | **Partial.** Done: 5 modes (single-shot, basic tool-calling agent, full harness, two ablations) on one code path; 7 scenarios in 7 categories incl. a Node project and a deliberate spec-gap case the harness loses; up to 10 trials; Wilson CIs, pass^k, mean ± sd, paired sign tests; batch records with commit/fixture hash; JSON + Markdown reports with every raw row; CLI `bench`; tested end to end. Not done: real-provider batches (no keys), the other roadmap categories, ablations beyond verification/recovery, resumable batches |
+| Benchmark Lab 2.0 | **Partial.** Done: 5 modes (single-shot, basic tool-calling agent, full harness, two ablations) on one code path; 7 scenarios in 7 categories incl. a Node project and a deliberate spec-gap case the harness loses; up to 10 trials; Wilson CIs, pass^k, mean ± sd, paired sign tests; batch records with commit/fixture hash; JSON + Markdown reports with every raw row; CLI `bench`; tested end to end. Real-model pilot on Groq done (7 runs, two scenarios, free-tier quota). Not done: a full real-model batch, the other roadmap categories, ablations beyond verification/recovery, resumable batches |
 | Chaos engineering / Reliability Lab | **Partial** — worker crash, lease loss, duplicate delivery, fail-closed sandbox are tested; no fault-injection framework or UI |
 
 ## Release 6 — Product experience
