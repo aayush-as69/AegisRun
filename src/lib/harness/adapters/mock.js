@@ -60,6 +60,15 @@ export function nextMockAction(ctx, options) {
     const b = malformedCalls(all);
     if (b) return b;
   }
+  // Test hook (simulated provider only): adapterOptions.script = [{ tool, args }] is proposed in order during the inspect
+  // step, each once (a repeated entry is proposed again), so tests can drive specific tools through the real pipeline.
+  if (Array.isArray(options.script) && ctx.step.kind === "inspect") {
+    const done = sa.filter((a) => a.meta?.scripted).length;
+    if (done < options.script.length) {
+      const s = options.script[done];
+      return { tool: s.tool, args: s.args || {}, rationale: `scripted test action #${done + 1}`, meta: { scripted: true, n: done } };
+    }
+  }
   const domain = ctx.classification?.domain || "example-devtools.test";
   switch (ctx.step.kind) {
     case "inspect":

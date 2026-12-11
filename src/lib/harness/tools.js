@@ -498,10 +498,11 @@ export function assessRisk(tool, args) {
  * Policy decision. Entirely independent of model output.
  * returns { action: "allow" | "approve" | "deny", reason, permissionDenied? }
  */
-export function decide({ tool, args, mode, profile }) {
+/** grants: extra permissions for this execution only (e.g. "mcp" when MCP servers are enabled for it). */
+export function decide({ tool, args, mode, profile, grants = [] }) {
   const { risk, permissions, denied } = assessRisk(tool, args);
   if (denied) return { action: "deny", risk, reason: denied, errorClass: "permission_denied" };
-  const granted = new Set((PROFILES[profile] || PROFILES.standard).permissions);
+  const granted = new Set([...(PROFILES[profile] || PROFILES.standard).permissions, ...grants]);
   const missing = permissions.filter((p) => !granted.has(p));
   if (missing.length) return { action: "deny", risk, reason: `permission profile '${profile}' does not grant: ${missing.join(", ")}`, errorClass: "permission_denied" };
   if (mode === "observe" && risk !== "LOW") return { action: "deny", risk, reason: "observe mode is read-only (only LOW-risk tools are allowed)", errorClass: "permission_denied" };
