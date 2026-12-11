@@ -56,6 +56,9 @@ proves less than one that shows where it stops helping.
   more runs.
 * **Paired comparison** against the full harness: runs are paired by scenario and trial number; the report counts
   pairs only one mode passed and gives an exact two-sided **sign test** p-value over those discordant pairs.
+* **Provider outages** are not model results. A run that ends without passing after the provider was unreachable
+  (HTTP 5xx or 429, network errors, an open circuit breaker) is recorded as an infrastructure failure, left out of
+  every rate and every paired comparison, and counted per mode in the report.
 * **Cost** is only summed when every run in the group has a measured cost (configured prices); otherwise "n/a".
 
 Runs are interleaved (for each trial → each scenario → each mode), so drift over a long batch, such as a provider

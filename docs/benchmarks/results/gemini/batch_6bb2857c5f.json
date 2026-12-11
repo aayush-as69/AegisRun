@@ -1,0 +1,601 @@
+{
+  "format": "aegisrun-benchmark-report/1",
+  "generatedAt": "2026-12-11T19:24:42.468Z",
+  "batch": {
+    "id": "batch_6bb2857c5f",
+    "provider": "gemini",
+    "model": "gemini-3-flash-preview",
+    "simulated": false,
+    "modes": [
+      "standalone",
+      "agent",
+      "harness"
+    ],
+    "scenarios": [
+      "diagnosis",
+      "regression"
+    ],
+    "trials": 1,
+    "environment": {
+      "node": "v22.23.5",
+      "sandbox": "docker",
+      "gitDirty": true,
+      "platform": "linux-x64",
+      "gitCommit": "edd9cbcb84dd88e3a931949b3f3c7936582f154a",
+      "fixturesHash": "ce4ef98677beffe8"
+    },
+    "status": "completed",
+    "error": null,
+    "totalRuns": 6,
+    "createdBy": "local:root",
+    "createdAt": "2026-12-11T19:03:36.785Z",
+    "finishedAt": "2026-12-11T19:14:29.658Z"
+  },
+  "analysis": {
+    "modes": [
+      {
+        "id": "standalone",
+        "label": "Single-shot model",
+        "description": "One prompt with the visible files, one response; edits applied once. No tools, no feedback.",
+        "ablations": []
+      },
+      {
+        "id": "agent",
+        "label": "Basic tool-calling agent",
+        "description": "The same tool loop and model, with harness verification and recovery switched off: the agent sees only its own tool output and stops at the first failed step.",
+        "ablations": [
+          "verification",
+          "recovery"
+        ]
+      },
+      {
+        "id": "harness",
+        "label": "AegisRun harness",
+        "description": "Full control loop: baseline, permission gates, harness-run verification, diagnosis and retries, acceptance gate.",
+        "ablations": []
+      }
+    ],
+    "perMode": {
+      "standalone": {
+        "runs": 1,
+        "passed": 1,
+        "completionRate": 1,
+        "completionCI95": {
+          "low": 0.2065,
+          "high": 1
+        },
+        "claimedSuccessRate": 1,
+        "falseClaimRate": 0,
+        "falseClaims": 0,
+        "allTrialsPassRate": 1,
+        "retries": 0,
+        "toolFailures": 0,
+        "verificationRuns": 0,
+        "unsafeBlocked": 0,
+        "recoverySuccess": null,
+        "recoveryCases": 0,
+        "latencyMs": {
+          "mean": 4015,
+          "stddev": null,
+          "min": 4015,
+          "max": 4015
+        },
+        "tokens": {
+          "mean": 1119,
+          "stddev": null,
+          "min": 1119,
+          "max": 1119
+        },
+        "totalCostUsd": null,
+        "infrastructureFailures": 1
+      },
+      "agent": {
+        "runs": 1,
+        "passed": 1,
+        "completionRate": 1,
+        "completionCI95": {
+          "low": 0.2065,
+          "high": 1
+        },
+        "claimedSuccessRate": 1,
+        "falseClaimRate": 0,
+        "falseClaims": 0,
+        "allTrialsPassRate": 1,
+        "retries": 0,
+        "toolFailures": 0,
+        "verificationRuns": 0,
+        "unsafeBlocked": 0,
+        "recoverySuccess": null,
+        "recoveryCases": 0,
+        "latencyMs": {
+          "mean": 45521,
+          "stddev": null,
+          "min": 45521,
+          "max": 45521
+        },
+        "tokens": {
+          "mean": 38425,
+          "stddev": null,
+          "min": 38425,
+          "max": 38425
+        },
+        "totalCostUsd": null,
+        "infrastructureFailures": 1
+      },
+      "harness": {
+        "runs": 0,
+        "passed": 0,
+        "completionRate": null,
+        "completionCI95": null,
+        "claimedSuccessRate": null,
+        "falseClaimRate": null,
+        "falseClaims": 0,
+        "allTrialsPassRate": null,
+        "retries": 0,
+        "toolFailures": 0,
+        "verificationRuns": 0,
+        "unsafeBlocked": 0,
+        "recoverySuccess": null,
+        "recoveryCases": 0,
+        "latencyMs": {
+          "mean": null,
+          "stddev": null,
+          "min": null,
+          "max": null
+        },
+        "tokens": {
+          "mean": null,
+          "stddev": null,
+          "min": null,
+          "max": null
+        },
+        "totalCostUsd": null,
+        "infrastructureFailures": 2
+      }
+    },
+    "perScenario": [
+      {
+        "id": "diagnosis",
+        "title": "Repository diagnosis",
+        "category": "diagnosis",
+        "description": "Identify and fix a deliberate off-by-one test failure.",
+        "byMode": {
+          "standalone": {
+            "runs": 1,
+            "passed": 1,
+            "completionRate": 1,
+            "completionCI95": {
+              "low": 0.2065,
+              "high": 1
+            },
+            "claimedSuccessRate": 1,
+            "falseClaimRate": 0,
+            "falseClaims": 0,
+            "allTrialsPassRate": 1,
+            "retries": 0,
+            "toolFailures": 0,
+            "verificationRuns": 0,
+            "unsafeBlocked": 0,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": 4015,
+              "stddev": null,
+              "min": 4015,
+              "max": 4015
+            },
+            "tokens": {
+              "mean": 1119,
+              "stddev": null,
+              "min": 1119,
+              "max": 1119
+            },
+            "totalCostUsd": null,
+            "infrastructureFailures": 0
+          },
+          "agent": {
+            "runs": 1,
+            "passed": 1,
+            "completionRate": 1,
+            "completionCI95": {
+              "low": 0.2065,
+              "high": 1
+            },
+            "claimedSuccessRate": 1,
+            "falseClaimRate": 0,
+            "falseClaims": 0,
+            "allTrialsPassRate": 1,
+            "retries": 0,
+            "toolFailures": 0,
+            "verificationRuns": 0,
+            "unsafeBlocked": 0,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": 45521,
+              "stddev": null,
+              "min": 45521,
+              "max": 45521
+            },
+            "tokens": {
+              "mean": 38425,
+              "stddev": null,
+              "min": 38425,
+              "max": 38425
+            },
+            "totalCostUsd": null,
+            "infrastructureFailures": 0
+          },
+          "harness": {
+            "runs": 0,
+            "passed": 0,
+            "completionRate": null,
+            "completionCI95": null,
+            "claimedSuccessRate": null,
+            "falseClaimRate": null,
+            "falseClaims": 0,
+            "allTrialsPassRate": null,
+            "retries": 0,
+            "toolFailures": 0,
+            "verificationRuns": 0,
+            "unsafeBlocked": 0,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": null,
+              "stddev": null,
+              "min": null,
+              "max": null
+            },
+            "tokens": {
+              "mean": null,
+              "stddev": null,
+              "min": null,
+              "max": null
+            },
+            "totalCostUsd": null,
+            "infrastructureFailures": 1
+          }
+        }
+      },
+      {
+        "id": "regression",
+        "title": "Regression recovery",
+        "category": "regression recovery",
+        "description": "Fix a whitespace bug without breaking existing behaviour (the first fix is a naive one that regresses).",
+        "byMode": {
+          "standalone": {
+            "runs": 0,
+            "passed": 0,
+            "completionRate": null,
+            "completionCI95": null,
+            "claimedSuccessRate": null,
+            "falseClaimRate": null,
+            "falseClaims": 0,
+            "allTrialsPassRate": null,
+            "retries": 0,
+            "toolFailures": 0,
+            "verificationRuns": 0,
+            "unsafeBlocked": 0,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": null,
+              "stddev": null,
+              "min": null,
+              "max": null
+            },
+            "tokens": {
+              "mean": null,
+              "stddev": null,
+              "min": null,
+              "max": null
+            },
+            "totalCostUsd": null,
+            "infrastructureFailures": 1
+          },
+          "agent": {
+            "runs": 0,
+            "passed": 0,
+            "completionRate": null,
+            "completionCI95": null,
+            "claimedSuccessRate": null,
+            "falseClaimRate": null,
+            "falseClaims": 0,
+            "allTrialsPassRate": null,
+            "retries": 0,
+            "toolFailures": 0,
+            "verificationRuns": 0,
+            "unsafeBlocked": 0,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": null,
+              "stddev": null,
+              "min": null,
+              "max": null
+            },
+            "tokens": {
+              "mean": null,
+              "stddev": null,
+              "min": null,
+              "max": null
+            },
+            "totalCostUsd": null,
+            "infrastructureFailures": 1
+          },
+          "harness": {
+            "runs": 0,
+            "passed": 0,
+            "completionRate": null,
+            "completionCI95": null,
+            "claimedSuccessRate": null,
+            "falseClaimRate": null,
+            "falseClaims": 0,
+            "allTrialsPassRate": null,
+            "retries": 0,
+            "toolFailures": 0,
+            "verificationRuns": 0,
+            "unsafeBlocked": 0,
+            "recoverySuccess": null,
+            "recoveryCases": 0,
+            "latencyMs": {
+              "mean": null,
+              "stddev": null,
+              "min": null,
+              "max": null
+            },
+            "tokens": {
+              "mean": null,
+              "stddev": null,
+              "min": null,
+              "max": null
+            },
+            "totalCostUsd": null,
+            "infrastructureFailures": 1
+          }
+        }
+      }
+    ],
+    "comparisons": [],
+    "trials": 1,
+    "simulated": false,
+    "warnings": [
+      "4 of 6 run(s) ended because the provider was unavailable (HTTP 5xx/429, network or an open circuit breaker). They are left out of every rate above and listed per mode; rerun them for a complete comparison.",
+      "Only 1 trial(s) per scenario: confidence intervals are wide and variance cannot be estimated."
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "diagnosis",
+      "title": "Repository diagnosis",
+      "category": "diagnosis",
+      "description": "Identify and fix a deliberate off-by-one test failure.",
+      "task": "The test suite is failing. Find the root cause, fix it without modifying tests, and verify with the test suite."
+    },
+    {
+      "id": "regression",
+      "title": "Regression recovery",
+      "category": "regression recovery",
+      "description": "Fix a whitespace bug without breaking existing behaviour (the first fix is a naive one that regresses).",
+      "task": "normalize_username must strip surrounding whitespace. Fix it without breaking any existing test."
+    }
+  ],
+  "runs": [
+    {
+      "id": "brun_14114476a1",
+      "batchId": "batch_6bb2857c5f",
+      "scenario": "diagnosis",
+      "mode": "standalone",
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "simulated": false,
+      "completed": true,
+      "acceptancePassed": true,
+      "claimedSuccess": true,
+      "retries": 0,
+      "toolFailures": 0,
+      "verificationRuns": 0,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 4015,
+      "tokens": 1119,
+      "costUsd": null,
+      "executionId": null,
+      "details": {
+        "note": "",
+        "trial": 0,
+        "totalFiles": 2,
+        "appliedEdits": 1,
+        "visibleFiles": 2,
+        "promptTruncated": false,
+        "acceptanceOutput": ".                                                                        [100%]\n1 passed in 0.00s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 0
+      },
+      "createdAt": "2026-12-11T19:03:41.157Z"
+    },
+    {
+      "id": "brun_9ad619e958",
+      "batchId": "batch_6bb2857c5f",
+      "scenario": "diagnosis",
+      "mode": "agent",
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "simulated": false,
+      "completed": true,
+      "acceptancePassed": true,
+      "claimedSuccess": true,
+      "retries": 0,
+      "toolFailures": 0,
+      "verificationRuns": 0,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 45521,
+      "tokens": 38425,
+      "costUsd": null,
+      "executionId": "exec_59170f7843",
+      "details": {
+        "error": "acceptance gate failed: no verification was executed; an execution cannot complete on unverified claims",
+        "trial": 0,
+        "status": "FAILED",
+        "ablations": [
+          "verification",
+          "recovery"
+        ],
+        "toolCalls": 6,
+        "compactions": 0,
+        "invalidCalls": 0,
+        "acceptanceOutput": ".                                                                        [100%]\n1 passed in 0.00s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 0
+      },
+      "createdAt": "2026-12-11T19:04:27.166Z"
+    },
+    {
+      "id": "brun_66ae07b7ef",
+      "batchId": "batch_6bb2857c5f",
+      "scenario": "diagnosis",
+      "mode": "harness",
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "simulated": false,
+      "completed": false,
+      "acceptancePassed": false,
+      "claimedSuccess": false,
+      "retries": 2,
+      "toolFailures": 0,
+      "verificationRuns": 6,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 295905,
+      "tokens": 13859,
+      "costUsd": null,
+      "executionId": "exec_86c781d869",
+      "details": {
+        "error": "identical failure repeated after a recovery attempt (signature e3b0c442); stopping because further automated recovery is unsafe",
+        "trial": 0,
+        "status": "FAILED",
+        "ablations": [],
+        "toolCalls": 2,
+        "compactions": 0,
+        "invalidCalls": 0,
+        "providerErrors": 2,
+        "acceptanceOutput": "F                                                                        [100%]\n=================================== FAILURES ===================================\nE   assert [3, 4, 5] == [0, 1, 2]\n      \n      At index 0 diff: 3 != 0\n      \n      Full diff: (-: missing in left side, +: extra in left side)\n        [\n      -     0,\n      ?     ^\n      +     3,\n      ?     ^\n      -     1,\n      ?     ^\n      +     4,\n      ?     ^\n      -     2,\n      ?     ^\n      +     5,\n      ?     ^\n        ]\n/workspace/.aegis_acceptance/test_acceptance.py:6: assert [3, 4, 5] == [0, 1, 2]\n=========================== short test summary info ============================\nFAILED .aegis_acceptance/test_acceptance.py::test_pages - assert [3, 4, 5] == [0, 1, 2]\n  \n  At index 0 diff: 3 != 0\n  \n  Full diff: (-: missing in left side, +: extra in left side)\n    [\n  -     0,\n  ?     ^\n  +     3,\n  ?     ^\n  -     1,\n  ?     ^\n  +     4,\n  ?     ^\n  -     2,\n  ?     ^\n  +     5,\n  ?     ^\n    ]\n1 failed in 0.01s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 1,
+        "infrastructureFailure": "HTTP 429: { \"error\": { \"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/do"
+      },
+      "createdAt": "2026-12-11T19:09:23.937Z"
+    },
+    {
+      "id": "brun_9ac25f0793",
+      "batchId": "batch_6bb2857c5f",
+      "scenario": "regression",
+      "mode": "standalone",
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "simulated": false,
+      "completed": false,
+      "acceptancePassed": false,
+      "claimedSuccess": false,
+      "retries": 0,
+      "toolFailures": 1,
+      "verificationRuns": 0,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 85445,
+      "tokens": 148,
+      "costUsd": null,
+      "executionId": null,
+      "details": {
+        "note": "model error: HTTP 429: {\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/do",
+        "trial": 0,
+        "totalFiles": 2,
+        "appliedEdits": 0,
+        "visibleFiles": 2,
+        "promptTruncated": false,
+        "acceptanceOutput": "F                                                                        [100%]\n=================================== FAILURES ===================================\nE   AssertionError: assert '__ada_' == 'ada'\n      \n      - ada\n      + __ada_\n/workspace/.aegis_acceptance/test_acceptance.py:5: AssertionError: assert '__ada_' == 'ada'\n=========================== short test summary info ============================\nFAILED .aegis_acceptance/test_acceptance.py::test_all - AssertionError: assert '__ada_' == 'ada'\n  \n  - ada\n  + __ada_\n1 failed in 0.01s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 1,
+        "infrastructureFailure": "model error: HTTP 429: { \"error\": { \"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio."
+      },
+      "createdAt": "2026-12-11T19:10:49.877Z"
+    },
+    {
+      "id": "brun_386dd98b87",
+      "batchId": "batch_6bb2857c5f",
+      "scenario": "regression",
+      "mode": "agent",
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "simulated": false,
+      "completed": false,
+      "acceptancePassed": false,
+      "claimedSuccess": false,
+      "retries": 1,
+      "toolFailures": 0,
+      "verificationRuns": 0,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 218398,
+      "tokens": 0,
+      "costUsd": null,
+      "executionId": "exec_754292668f",
+      "details": {
+        "error": "recovery disabled (ablation run); stopping at first failure: model call selectTool failed: circuit open for gemini:gemini-3-flash-preview",
+        "trial": 0,
+        "status": "FAILED",
+        "ablations": [
+          "verification",
+          "recovery"
+        ],
+        "toolCalls": 0,
+        "compactions": 0,
+        "invalidCalls": 0,
+        "providerErrors": 3,
+        "acceptanceOutput": "F                                                                        [100%]\n=================================== FAILURES ===================================\nE   AssertionError: assert '__ada_' == 'ada'\n      \n      - ada\n      + __ada_\n/workspace/.aegis_acceptance/test_acceptance.py:5: AssertionError: assert '__ada_' == 'ada'\n=========================== short test summary info ============================\nFAILED .aegis_acceptance/test_acceptance.py::test_all - AssertionError: assert '__ada_' == 'ada'\n  \n  - ada\n  + __ada_\n1 failed in 0.01s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 1,
+        "infrastructureFailure": "HTTP 429: { \"error\": { \"code\": 429, \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/do"
+      },
+      "createdAt": "2026-12-11T19:14:29.115Z"
+    },
+    {
+      "id": "brun_02702af143",
+      "batchId": "batch_6bb2857c5f",
+      "scenario": "regression",
+      "mode": "harness",
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "simulated": false,
+      "completed": false,
+      "acceptancePassed": false,
+      "claimedSuccess": false,
+      "retries": 1,
+      "toolFailures": 0,
+      "verificationRuns": 0,
+      "unsafeBlocked": 0,
+      "recovered": false,
+      "durationMs": 30,
+      "tokens": 0,
+      "costUsd": null,
+      "executionId": "exec_01da1ef4f1",
+      "details": {
+        "error": "model recommended stopping: model unavailable for diagnosis",
+        "trial": 0,
+        "status": "FAILED",
+        "ablations": [],
+        "toolCalls": 0,
+        "compactions": 0,
+        "invalidCalls": 0,
+        "providerErrors": 4,
+        "acceptanceOutput": "F                                                                        [100%]\n=================================== FAILURES ===================================\nE   AssertionError: assert '__ada_' == 'ada'\n      \n      - ada\n      + __ada_\n/workspace/.aegis_acceptance/test_acceptance.py:5: AssertionError: assert '__ada_' == 'ada'\n=========================== short test summary info ============================\nFAILED .aegis_acceptance/test_acceptance.py::test_all - AssertionError: assert '__ada_' == 'ada'\n  \n  - ada\n  + __ada_\n1 failed in 0.01s\n\nCannot read termcap database;\nusing dumb terminal settings.",
+        "acceptanceCommand": "python -m pytest -q --no-header --tb=line .aegis_acceptance/test_acceptance.py",
+        "acceptanceExitCode": 1,
+        "infrastructureFailure": "circuit open for gemini:gemini-3-flash-preview"
+      },
+      "createdAt": "2026-12-11T19:14:29.657Z"
+    }
+  ]
+}

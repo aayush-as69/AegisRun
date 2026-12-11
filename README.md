@@ -147,8 +147,8 @@ because verification is only as strong as the repository's own tests.
 
 What it does not show: anything about a real LLM. **The mock model is scripted** and knows each fixture's repair, so
 trials are identical copies; the confidence intervals and p-values in the report overstate certainty for that reason.
-A first real-model pilot (Groq, `gpt-oss-20b` and `gpt-oss-120b`, 7 runs on two scenarios, limited by a free-tier
-quota) completed with the harness and exposed five issues, now fixed:
+Real-model pilots on Groq (`gpt-oss-20b`, `gpt-oss-120b`) and Gemini (`gemini-3-flash-preview`), limited by
+free-tier quotas, completed harness runs and exposed nine issues, now fixed:
 [`docs/benchmarks/REAL_MODEL_PILOT.md`](docs/benchmarks/REAL_MODEL_PILOT.md). A full real-model batch has not been
 run. Methodology:
 [`docs/benchmarks/METHODOLOGY.md`](docs/benchmarks/METHODOLOGY.md).

@@ -1,4 +1,4 @@
-# First real-model runs (Groq, 2026-12-11)
+# First real-model runs (Groq and Gemini, December 2026)
 
 The first runs of AegisRun against a real model rather than the scripted mock: Groq's OpenAI-compatible API through the
 `custom` provider, models `openai/gpt-oss-120b` and `openai/gpt-oss-20b`, on a free-tier key (8,000 tokens per minute,
@@ -51,6 +51,39 @@ regression), not that it outperforms one.
 
 Every fix has a unit test with a stubbed provider (`tests/unit/providers.test.mjs`, `context-policy.test.mjs`).
 
+## Gemini (2026-12-12)
+
+A Google Gemini API key on the free tier: **20 requests per model per day**. A harness run needs 25 or more model calls,
+so no complete harness run fits in one day's quota for any one model on this tier. Raw rows:
+[`results/gemini/`](results/gemini/).
+
+| Model | Scenario | Mode | Hidden acceptance | Tokens | Time |
+|---|---|---|---|---|---|
+| gemini-3-flash-preview | diagnosis | single-shot | **pass** | 1,119 | 4 s |
+| gemini-3-flash-preview | diagnosis | basic agent | **pass** | 38,425 | 46 s |
+| gemini-3-flash-preview | diagnosis | harness | excluded: quota ran out mid-run | 13,859 | |
+| gemini-3-flash-preview | regression | all three modes | excluded: quota exhausted | | |
+
+An earlier attempt on `gemini-flash-latest` hit HTTP 503 ("high demand") on every model; it is not published because
+it was recorded before the outage classification below existed and would show provider outages as model failures.
+
+What the Gemini runs exposed:
+
+6. **The default Gemini model was gone.** AegisRun defaulted to `gemini-2.0-flash`, which this key no longer offers
+   (`gemini-2.5-flash` also answers 404 for new users). The default is now Google's maintained `gemini-flash-latest`
+   alias.
+7. **Thinking tokens were not counted.** Gemini's thinking models bill their reasoning as `thoughtsTokenCount`
+   (200+ tokens even for a trivial reply); AegisRun counted only the visible answer. Output usage now includes them.
+8. **Provider outages were scored as model failures.** Runs that started while Google returned 503s, or after the
+   quota ran out, failed with no model involvement and counted against the mode. A run that ends without passing
+   after the provider was unreachable (HTTP 5xx or 429, network errors, an open circuit breaker) is now recorded as an
+   infrastructure failure: left out of every rate, counted per mode, and flagged in the report.
+9. **Single-shot runs had no retries.** The single-shot mode called the adapter directly, so a transient 503 failed
+   it while the loop modes retried. All modes now use the same resilient client.
+
+The quota limit itself is not a bug: with a 12.8-hour wait requested, AegisRun stopped at once instead of retrying
+every minute (finding 2).
+
 ## Running it yourself
 
 ```
@@ -64,5 +97,6 @@ NODE_USE_ENV_PROXY=1          # only behind an HTTP(S) proxy
 npx aegisrun bench run --provider custom --modes standalone,agent,harness --trials 3
 ```
 
-A harness run used 40,000–95,000 tokens here, so a full batch (7 scenarios × 5 modes × 3 trials) needs a paid tier or
-several days of free-tier quota.
+A harness run used 40,000–95,000 tokens and 25 or more requests here, so a full batch (7 scenarios × 5 modes × 3
+trials) needs a paid tier: Groq's free tier allows 200,000 tokens per model per day, Gemini's 20 requests per model per
+day. For Gemini set `GEMINI_API_KEY` and `GEMINI_MODEL` and use `--provider gemini`.
