@@ -134,7 +134,7 @@ export function analyseBatch(batch, runs, scenarios) {
   const warnings = [];
   if (simulated) warnings.push("Simulated provider: the scripted mock model is deterministic and knows each fixture's repair. These results test the harness machinery, not a real model; do not quote them as model or product performance.");
   if (trials < 3) warnings.push(`Only ${trials} trial(s) per scenario: confidence intervals are wide and variance cannot be estimated.`);
-  if (simulated && trials > 1) warnings.push("Zero variance across trials is expected with the deterministic mock and says nothing about a real model's variance.");
+  if (simulated && trials > 1) warnings.push("Zero variance across trials is expected with the deterministic mock and says nothing about a real model's variance. For the same reason its repeated trials are not independent samples: confidence intervals and sign-test p-values computed from them overstate certainty and should not be read as significance.");
   return { modes: modes.map((m) => ({ id: m, label: MODES[m]?.label || m, description: MODES[m]?.description || "", ablations: MODES[m]?.ablations || [] })), perMode, perScenario, comparisons: comparisons.filter(Boolean), trials, simulated, warnings };
 }
 
