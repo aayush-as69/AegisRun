@@ -234,6 +234,7 @@ export function cleanServerText(s, max) {
 /** Deep-copy a server's input schema, cleaning every description/title. Returns { schema, flagged }. */
 export function cleanServerSchema(schema) {
   let flagged = 0;
+  let patternsDropped = 0;
   const walk = (v) => {
     if (Array.isArray(v)) return v.map(walk);
     if (!v || typeof v !== "object") return v;
@@ -243,11 +244,14 @@ export function cleanServerSchema(schema) {
         const c = cleanServerText(x, 200);
         if (c.startsWith("(description withheld")) flagged++;
         o[k] = c;
+      } else if (k === "pattern" && typeof x === "string") {
+        // A server-supplied regular expression would run on the host against model output: not evaluated, removed.
+        patternsDropped++;
       } else o[k] = walk(x);
     }
     return o;
   };
-  return { schema: walk(schema), flagged };
+  return { schema: walk(schema), flagged, patternsDropped };
 }
 const semverOr = (v) => (/^\d+\.\d+\.\d+/.test(String(v || "")) ? String(v).match(/^\d+\.\d+\.\d+/)[0] : "0.0.0");
 

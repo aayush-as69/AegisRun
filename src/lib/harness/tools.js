@@ -28,6 +28,22 @@ export const MODES = {
 };
 
 // ---------- minimal JSON-schema validator (subset) ----------
+// Patterns come from built-in and plugin manifests (operator code). MCP schemas have theirs removed on registration
+// (mcp.js cleanServerSchema), so a server cannot make the host evaluate an expensive regular expression.
+const PATTERNS = new Map();
+function compiledPattern(src) {
+  if (!PATTERNS.has(src)) {
+    let re = null;
+    try {
+      re = new RegExp(src, "u");
+    } catch {
+      re = null;
+    }
+    PATTERNS.set(src, re);
+  }
+  return PATTERNS.get(src);
+}
+
 export function validateArgs(schema, value, p = "args") {
   const errors = [];
   const walk = (s, v, at) => {
@@ -44,6 +60,11 @@ export function validateArgs(schema, value, p = "args") {
       if (s.maxLength && v.length > s.maxLength) errors.push(`${at}: longer than ${s.maxLength}`);
       if (s.minLength && v.length < s.minLength) errors.push(`${at}: shorter than ${s.minLength}`);
       if (s.enum && !s.enum.includes(v)) errors.push(`${at}: must be one of ${s.enum.join(", ")}`);
+      if (typeof s.pattern === "string") {
+        const re = compiledPattern(s.pattern);
+        if (!re) errors.push(`${at}: the tool's schema has an invalid pattern`);
+        else if (!re.test(v)) errors.push(`${at}: does not match ${s.pattern}`);
+      }
     } else if (s.type === "integer") {
       if (!Number.isInteger(v)) return errors.push(`${at}: expected integer`);
       if (s.minimum !== undefined && v < s.minimum) errors.push(`${at}: < ${s.minimum}`);
@@ -204,6 +225,49 @@ const S = (extra = {}) => ({ type: "string", ...extra });
 const PATH = S({ minLength: 1, maxLength: 300 });
 const NET = { permissions: ["net:external"], risk: "HIGH", env: "network" };
 
+// ---------------------------------------------------------------- repository intelligence (host-side, read-only)
+const SEARCH_SKIP_DIRS = new Set([".git", "node_modules", "__pycache__", ".pytest_cache", ".venv", "venv", "dist", "build", ".next", "target", ".aegis_acceptance"]);
+const SEARCH_MAX_FILES = 3000;
+const SEARCH_MAX_BYTES = 512 * 1024;
+
+/** Text files under a workspace directory, skipping dependencies, caches, secrets, symlinks and binaries. */
+export function workspaceTextFiles(root, sub = ".") {
+  const { abs: start } = resolveInWorkspace(root, sub);
+  const out = [];
+  let truncated = false;
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name))) {
+      if (out.length >= SEARCH_MAX_FILES) {
+        truncated = true;
+        return;
+      }
+      if (e.isSymbolicLink() || /^\.env/i.test(e.name) || /\.(pem|key|p12|pfx)$/i.test(e.name)) continue;
+      const abs = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!SEARCH_SKIP_DIRS.has(e.name)) walk(abs);
+      } else if (e.isFile()) {
+        const size = fs.statSync(abs).size;
+        if (size > SEARCH_MAX_BYTES) continue;
+        const buf = fs.readFileSync(abs);
+        if (buf.subarray(0, 8000).includes(0)) continue;
+        out.push({ rel: path.relative(root, abs).split(path.sep).join("/"), text: buf.toString("utf8") });
+      }
+    }
+  };
+  if (fs.existsSync(start) && fs.statSync(start).isDirectory()) walk(start);
+  return { files: out, truncated };
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Definition patterns per language, built from an escaped identifier only (no user-supplied regex, so no ReDoS).
+const DEF_PATTERNS = [
+  [/\.py$/, (n) => [`^\\s*(?:async\\s+)?def\\s+${n}\\b`, `^\\s*class\\s+${n}\\b`, `^${n}\\s*(?::[^=]+)?=`]],
+  [/\.(?:m?js|cjs|jsx|ts|tsx)$/, (n) => [`\\bfunction\\*?\\s+${n}\\b`, `\\bclass\\s+${n}\\b`, `\\b(?:const|let|var)\\s+${n}\\s*=`, `^\\s*(?:export\\s+)?(?:interface|type|enum)\\s+${n}\\b`, `^\\s*(?:static\\s+)?(?:async\\s+)?${n}\\s*\\([^)]*\\)\\s*\\{`]],
+  [/\.go$/, (n) => [`^func\\s+(?:\\([^)]*\\)\\s*)?${n}\\b`, `^type\\s+${n}\\b`, `^(?:var|const)\\s+${n}\\b`]],
+  [/\.rs$/, (n) => [`\\bfn\\s+${n}\\b`, `\\b(?:struct|enum|trait|type)\\s+${n}\\b`]],
+  [/\.java$/, (n) => [`\\b(?:class|interface|enum|record)\\s+${n}\\b`, `\\b[\\w<>\\[\\],\\s]+\\s+${n}\\s*\\([^)]*\\)\\s*(?:throws[\\w\\s,]+)?\\{`]],
+];
+
 function researchOut(r, label) {
   if (!r.ok) return fail(`${label} failed: ${r.error}`, r.errorClass === "auth" || r.errorClass === "not_configured" ? "infrastructure_failure" : "tool_failure", { meta: r.meta, integrationError: r.errorClass });
   const text = wrapUntrusted(`${r.meta.source}${r.meta.endpoint}${r.meta.mock ? " [MOCK]" : ""}`, truncate(JSON.stringify(r.data, null, 1), 5000));
@@ -261,6 +325,56 @@ export const TOOLS = {
       if (fs.statSync(abs).isDirectory()) return fail("refusing to delete a directory");
       fs.unlinkSync(abs);
       return ok(`deleted ${rel}`, { files: [rel] });
+    },
+  },
+  search_code: {
+    description: "Find a literal string in the workspace's text files (dependencies, caches and .env files are skipped). Returns path:line: text.",
+    risk: "LOW", permissions: ["fs:read"], timeoutMs: 10000, env: "host-confined",
+    inputSchema: {
+      type: "object", required: ["query"], additionalProperties: false,
+      properties: { query: S({ minLength: 2, maxLength: 200 }), path: PATH, ignoreCase: { type: "boolean" }, wholeWord: { type: "boolean" }, maxResults: { type: "integer", minimum: 1, maximum: 200 } },
+    },
+    async run(a, c) {
+      const { files, truncated } = workspaceTextFiles(c.root, a.path || ".");
+      // Literal search only: the query is escaped, so a model cannot submit a catastrophic regular expression.
+      const re = new RegExp(a.wholeWord ? `\\b${escapeRe(a.query)}\\b` : escapeRe(a.query), a.ignoreCase ? "i" : "");
+      const max = a.maxResults || 50;
+      const hits = [];
+      let total = 0;
+      for (const f of files) {
+        const lines = f.text.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          if (!re.test(lines[i])) continue;
+          total++;
+          if (hits.length < max) hits.push(`${f.rel}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+        }
+      }
+      const note = `${total} match(es) in ${files.length} file(s) searched${total > hits.length ? `; first ${hits.length} shown` : ""}${truncated ? `; stopped after ${SEARCH_MAX_FILES} files` : ""}`;
+      return ok(redact(`${hits.join("\n") || "(no matches)"}\n[${note}]`), { data: { matches: total, shown: hits.length, filesSearched: files.length } });
+    },
+  },
+  find_symbol: {
+    description: "Find where a function, class, method, type or variable is defined (Python, JavaScript/TypeScript, Go, Rust, Java), plus how many other lines mention it.",
+    risk: "LOW", permissions: ["fs:read"], timeoutMs: 10000, env: "host-confined",
+    inputSchema: { type: "object", required: ["name"], additionalProperties: false, properties: { name: S({ pattern: "^[A-Za-z_$][A-Za-z0-9_$]{0,100}$" }), path: PATH } },
+    async run(a, c) {
+      const { files } = workspaceTextFiles(c.root, a.path || ".");
+      const n = escapeRe(a.name);
+      const word = new RegExp(`(^|[^A-Za-z0-9_$])${n}([^A-Za-z0-9_$]|$)`);
+      const defs = [];
+      let refs = 0;
+      for (const f of files) {
+        const lang = DEF_PATTERNS.find(([ext]) => ext.test(f.rel));
+        const pats = lang ? lang[1](n).map((p) => new RegExp(p)) : [];
+        const lines = f.text.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          if (!word.test(lines[i])) continue;
+          if (pats.some((p) => p.test(lines[i]))) defs.push(`${f.rel}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+          else refs++;
+        }
+      }
+      const head = defs.length ? `definition(s) of ${a.name}:\n${defs.slice(0, 30).join("\n")}` : `no definition of ${a.name} found`;
+      return ok(redact(`${head}\n[${refs} other line(s) mention ${a.name} in ${files.length} file(s)]`), { data: { definitions: defs.length, references: refs } });
     },
   },
   list_dir: {

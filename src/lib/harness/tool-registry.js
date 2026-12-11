@@ -21,7 +21,7 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 // Side effects of the built-in tools. Workspace effects are recoverable (snapshots, re-verification); external effects
 // are not. All current external tools are read-only lookups, hence idempotent.
 const BUILTIN = {
-  read_file: ["none", true], list_dir: ["none", true], git_status: ["none", true], git_diff: ["none", true],
+  read_file: ["none", true], list_dir: ["none", true], search_code: ["none", true], find_symbol: ["none", true], git_status: ["none", true], git_diff: ["none", true],
   write_file: ["workspace", true], edit_file: ["workspace", true], delete_file: ["workspace", true], format_file: ["workspace", true],
   shell: ["workspace", false], run_python: ["workspace", false], run_tests: ["workspace", true], lint: ["none", true],
 };
@@ -98,6 +98,11 @@ export function catalogFor({ enabledMcp = [] } = {}) {
   return listToolManifests()
     .filter((m) => m.source !== "mcp" || enabledMcp.includes(m.server))
     .map((m) => ({ name: m.name, description: m.description, inputSchema: m.inputSchema }));
+}
+
+/** Manifests (with source) of every tool one execution may use; context-policy.js decides what each step is shown. */
+export function offerableTools({ enabledMcp = [] } = {}) {
+  return listToolManifests().filter((m) => m.source !== "mcp" || enabledMcp.includes(m.server));
 }
 
 /** Validate an output against outputSchema when one is declared (best effort: JSON outputs only). */
