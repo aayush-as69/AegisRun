@@ -57,7 +57,8 @@ drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 | Versioned tool manifests, plugins, MCP servers (sandboxed, allowlisted, credential-isolated, injection-filtered) | ✅ |
 | Benchmark Lab: 5 modes incl. a basic tool-calling agent and ablations, 7 scenarios, repeated trials, confidence intervals, paired tests, reproducible JSON/Markdown reports | ✅ with the mock provider; ⚠️ no real-provider batch run yet |
 | UI: Command Center, Security Center, per-call Context Inspector, Ctrl/⌘+K palette; Playwright end-to-end tests against a real server, worker and sandbox | ✅ |
-| Context engineering beyond the inspector, Audit Explorer, Workflow Studio | ❌ not started |
+| Context engineering: step-scoped compact tool lists, full schema only for the chosen tool, no duplicated context; `search_code` / `find_symbol` | ✅ −60% context tokens per call on the benchmark scenarios, same outcomes ([details](docs/CONTEXT_ENGINEERING.md)); ⚠️ not yet evaluated with a real model |
+| Audit Explorer, Workflow Studio | ❌ not started |
 
 ## Quick start
 
@@ -120,9 +121,9 @@ npm test        # unit + security + integration; integration uses TEST_DATABASE_
 npm run lint
 ```
 
-Latest run, fresh clone on a new database: **184/185** — 134/134 unit/security, 46/46 integration (incl. a SIGKILLed
-worker process, auth, SDK/CLI, rollback, fork, MCP and every benchmark mode), 4/5 browser end-to-end; the palette test
-fails intermittently (1 in 5 runs, cause not yet found). Details: [`docs/TESTING.md`](docs/TESTING.md).
+Latest full run: **190/191** — 140/140 unit/security, 46/46 integration (incl. a SIGKILLed worker process, auth,
+SDK/CLI, rollback, fork, MCP and every benchmark mode), 4/5 browser; the one failure exposed a command-palette bug that
+is now fixed, after which the browser suite passed 25/25. Details: [`docs/TESTING.md`](docs/TESTING.md).
 
 ## Benchmark (mock provider — simulated)
 

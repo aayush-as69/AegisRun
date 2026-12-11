@@ -1,0 +1,91 @@
+{
+  "description": "Context tokens per model call, measured by the Context Inspector over the 7 benchmark scenarios, harness mode, mock provider, 1 trial each. before = commit 9c66cf9; after = step-scoped compact tool lists, full schema only for the chosen tool, wire de-duplication. Token counts are estimates (about 4 characters per token) of the exact JSON a real provider receives.",
+  "before": {
+    "label": "before",
+    "batch": "batch_21f261a411",
+    "status": "completed",
+    "passed": 6,
+    "runs": 7,
+    "perScenario": {
+      "diagnosis": true,
+      "multifile": true,
+      "invalid_tool": true,
+      "context_stress": true,
+      "regression": true,
+      "node_bugfix": true,
+      "spec_gap": false
+    },
+    "calls": 165,
+    "meanTokensPerCall": 2161,
+    "p95": 2893,
+    "max": 3133,
+    "sumTokens": 356605,
+    "meanByMethod": {
+      "generatePlan": 159,
+      "selectTool": 2431,
+      "generateAction": 2344,
+      "diagnoseFailure": 259,
+      "proposeRecovery": 83,
+      "summarizeContext": 12
+    },
+    "shareBySection": {
+      "tools": 63.8,
+      "recentActions": 11.7,
+      "plan": 4.4,
+      "stepActions": 3.5,
+      "failureText": 3.5,
+      "ledger": 3,
+      "activeErrors": 2.5,
+      "step": 1.8,
+      "currentStep": 1.7,
+      "classification": 1.2,
+      "objective": 1.1,
+      "listing": 0.8,
+      "other": 0.6,
+      "history": 0.3
+    }
+  },
+  "after": {
+    "label": "after",
+    "batch": "batch_7c0c8ffd82",
+    "status": "completed",
+    "passed": 6,
+    "runs": 7,
+    "perScenario": {
+      "diagnosis": true,
+      "multifile": true,
+      "invalid_tool": true,
+      "context_stress": true,
+      "regression": true,
+      "node_bugfix": true,
+      "spec_gap": false
+    },
+    "calls": 165,
+    "meanTokensPerCall": 855,
+    "p95": 1586,
+    "max": 1801,
+    "sumTokens": 141076,
+    "meanByMethod": {
+      "generatePlan": 166,
+      "selectTool": 1047,
+      "generateAction": 775,
+      "diagnoseFailure": 259,
+      "proposeRecovery": 83,
+      "summarizeContext": 12
+    },
+    "shareBySection": {
+      "recentActions": 29.8,
+      "tools": 21.8,
+      "plan": 11.1,
+      "failureText": 8.9,
+      "ledger": 7.5,
+      "activeErrors": 6.3,
+      "step": 4.4,
+      "classification": 3,
+      "objective": 2.7,
+      "listing": 1.9,
+      "other": 1.7,
+      "history": 0.8
+    }
+  }
+}

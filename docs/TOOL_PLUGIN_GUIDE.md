@@ -54,6 +54,17 @@ A broken plugin is reported (`plugins.loaded` event, `/api/tools`, Tool registry
 **Plugins are trusted server code** installed by an operator: they run in the worker process. Their output is still
 treated as untrusted data.
 
+## Where tools are offered
+
+The model is not shown every tool on every call (see [`CONTEXT_ENGINEERING.md`](CONTEXT_ENGINEERING.md)). Plugin tools
+and tools of MCP servers enabled for an execution are offered in inspect, fix, custom and research steps, not in
+baseline, cleanup or verify. They are described to the model in compact form (name, first sentence of the description,
+argument signature) when it chooses a tool, and with the full `inputSchema` when it fills in arguments, so write the
+first sentence of `description` to stand on its own.
+
+`pattern` in a plugin's `inputSchema` is enforced. In an MCP server's schema it is removed at registration and not
+enforced, because the host would otherwise evaluate a regular expression chosen by the server.
+
 ## MCP servers
 
 Operators register servers in a JSON file named by `AEGIS_MCP_CONFIG`:

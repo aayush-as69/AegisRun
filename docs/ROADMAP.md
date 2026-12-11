@@ -109,9 +109,19 @@ no scripted walkthrough with a real model.
 | Gate refuses executions where only structural checks ran | **Done** |
 | HTTP/API assertions, Playwright validators, per-record evidence hashes | **Not started** |
 
+## Context engineering
+
+| Item | Status |
+|---|---|
+| Step-scoped tool lists, compact tool descriptions for choosing, full schema only for the chosen tool | **Done** — mean context per call 2,161 → 855 tokens on the 7 benchmark scenarios, same outcomes (mock); see `docs/CONTEXT_ENGINEERING.md` |
+| Wire de-duplication (current step, this step's actions) | **Done** |
+| Repository intelligence: `search_code`, `find_symbol` | **Done** |
+| JSON Schema `pattern` enforced; MCP-supplied patterns removed | **Done** |
+| Real-model evaluation, recent-action summarisation, repository map | **Not started** |
+
 ## Next steps, in priority order
 
 2. Run Benchmark Lab against at least one real provider and publish the report; add security-trap, dependency and flaky-test scenarios.
-3. Context engineering and repository intelligence (the Context Inspector now shows where tokens go, which is the baseline for that work).
+3. Context engineering, second round: an output-summarisation policy for recent actions and a repository map; evaluate both rounds with a real model.
 4. Audit Explorer and Workflow Studio.
 5. HTTP/Playwright validators; Rust/Java/C toolchains in an extended sandbox image.
