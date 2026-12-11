@@ -24,6 +24,8 @@ const HELP = `aegisrun <command> [options]
                                apply a COMPLETED execution's change to the directory it was imported from
                                (conflict-checked; --branch auto creates aegisrun/<id> in your repo; never pushes)
   pr <id> [--json]             pull-request title and body from the recorded evidence
+  tools [--json]               every tool's manifest: version, source, risk, side effect, idempotency
+  mcp [--health]               registered MCP servers, their exposed and withheld tools, health
   checkpoints <id>             checkpoints with their workspace snapshots
   rollback <id> [checkpointId] restore a PAUSED execution to a checkpoint (default: latest); resume continues from it
   fork <id> [checkpointId] [--provider p] [--wait]
@@ -49,7 +51,7 @@ const { values: opt, positionals: pos } = parseArgs({
     note: { type: "string" }, compare: { type: "string" }, format: { type: "string" }, out: { type: "string" }, repeats: { type: "string" },
     check: { type: "boolean" }, name: { type: "string" }, role: { type: "string" }, workspaces: { type: "string" }, days: { type: "string" },
     json: { type: "boolean" }, wait: { type: "boolean" }, stat: { type: "boolean" }, file: { type: "string" },
-    branch: { type: "string" }, commit: { type: "boolean" }, message: { type: "string" }, help: { type: "boolean", short: "h" },
+    branch: { type: "string" }, health: { type: "boolean" }, commit: { type: "boolean" }, message: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 });
 
@@ -233,6 +235,25 @@ async function cmd() {
         if (!a1) die("pr <id>");
         const pr = await h.prBody(a1);
         return out(opt.json ? pr : `${pr.title}\n\n${pr.body}`);
+      }
+      case "tools": {
+        const r = await h.tools();
+        if (opt.json) return out(r.tools);
+        console.log("name".padEnd(34) + "version  source   risk      side effect  idempotent");
+        for (const t of r.tools) console.log(`${t.name.padEnd(34)}${t.version.padEnd(9)}${t.source.padEnd(9)}${t.risk.padEnd(10)}${t.sideEffect.padEnd(13)}${t.idempotent ? "yes" : "NO"}`);
+        if (r.plugins?.errors?.length) console.log(`\nplugin errors:\n  ${r.plugins.errors.map((e) => `${e.file}: ${e.error}`).join("\n  ")}`);
+        return;
+      }
+      case "mcp": {
+        const r = await h.tools({ health: opt.health });
+        if (!r.mcp) return out(opt.json ? null : "no MCP servers registered (set AEGIS_MCP_CONFIG)");
+        if (opt.json) return out(r.mcp);
+        for (const s of r.mcp.servers) {
+          console.log(`${s.name}  ${s.state}  isolation=${s.isolation}${s.network ? " network" : ""}  env=[${s.envKeys.join(",")}]${s.lastError ? `  error: ${s.lastError}` : ""}`);
+          console.log(`  exposed:  ${s.tools.join(", ") || "-"}\n  withheld: ${s.notAllowed.join(", ") || "-"}${s.missing.length ? `\n  missing:  ${s.missing.join(", ")}` : ""}`);
+          if (r.mcp.health?.[s.name]) console.log(`  health:   ${JSON.stringify(r.mcp.health[s.name])}`);
+        }
+        return;
       }
       case "checkpoints": {
         if (!a1) die("checkpoints <id>");

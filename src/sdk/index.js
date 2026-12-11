@@ -69,6 +69,7 @@ export class AegisRun {
   /** Stop this instance's worker. endPool=false keeps the process-wide database pool open for other users. */
   async close({ endPool = true } = {}) {
     if (this._worker) await this._worker.stop({ graceMs: 5000 });
+    if (endPool) await globalThis.__aegisMcp?.closeAll?.().catch(() => {});
     this._worker = null;
     if (this._engine && endPool) await this._engine.pool.end().catch(() => {});
     this._engine = null;
@@ -108,7 +109,7 @@ export class AegisRun {
       tokenBudget: r.budgets?.contextTokens, maxTotalTokens: r.budgets?.maxTotalTokens, retryLimit: r.retry?.limit,
       backoffBaseMs: r.retry?.backoffMs, approvalTimeoutMs: r.approvals?.timeoutMinutes ? r.approvals.timeoutMinutes * 60000 : undefined,
       protectedPaths: r.protectedPaths || [],
-      fallbacks: r.fallbacks || this.o.fallbacks, routing: r.routing || this.o.routing,
+      fallbacks: r.fallbacks || this.o.fallbacks, routing: r.routing || this.o.routing, mcpServers: r.mcpServers || this.o.mcpServers || [],
     };
     if (this.remote) {
       const created = await this.http("POST", "/api/executions", { ...common, workspace: r.workspace });
@@ -263,6 +264,16 @@ export class AegisRun {
     const r = await this.result(id);
     const ex = await (await this.engine()).orchestrator.getExecution(id);
     return (await this.gitflow()).prBody({ execution: ex, files: await this.changes(id), acceptance: r.acceptance, transitions: r.transitions });
+  }
+
+  /** Tool registry (built-in, plugin and MCP manifests) and MCP server status. */
+  async tools({ health = false } = {}) {
+    if (this.remote) return this.http("GET", `/api/tools${health ? "?health=1" : ""}`);
+    const reg = await import("../lib/harness/tool-registry.js");
+    const { getMcpManager } = await import("../lib/harness/mcp.js");
+    const plugins = await reg.loadPlugins();
+    const m = await getMcpManager();
+    return { tools: reg.listToolManifests(), plugins, mcp: m ? { servers: m.describe(), ...(health ? { health: await m.health() } : {}) } : null };
   }
 
   async pendingApprovals(id) {

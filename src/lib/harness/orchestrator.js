@@ -3,10 +3,10 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { approvals, executions, stateTransitions, steps as stepsTable, toolCalls, verifications } from "../../db/schema.js";
-import { emit, aegisState } from "./events.js";
+import { emit, aegisState, listEvents } from "./events.js";
 import { newId, sleep, truncate, log, estimateTokens } from "./util.js";
 import { classify, templatePlan, validatePlan } from "./plan.js";
-import { TOOLS, validateArgs, decide, executeTool, hashAction, affectedFiles, consequencesOf, toolCatalogForModel, assessRisk, actionEffect, bypassCheck } from "./tools.js";
+import { TOOLS, validateArgs, decide, executeTool, hashAction, affectedFiles, consequencesOf, assessRisk, actionEffect, bypassCheck } from "./tools.js";
 import { getAdapter, defaultModelFor } from "./adapters/index.js";
 import { buildModelClient, normaliseModelConfig } from "./adapters/resilience.js";
 import { ContextWindow, retrieveMemories, saveCheckpoint, latestCheckpoint, saveMemory } from "./memory.js";
@@ -24,6 +24,8 @@ import { importDirectory } from "./workspace-import.js";
 import { snapshotWorkspace, restoreWorkspace, cloneForFork, workspaceDigest } from "./snapshot.js";
 import { detectEcosystems, installPlan } from "./ecosystems.js";
 import { cloneGitHub } from "./gitflow.js";
+import { catalogFor, toolManifest, loadPlugins, checkOutput } from "./tool-registry.js";
+import { getMcpManager, loadMcpConfig } from "./mcp.js";
 
 const GITHUB_RE = /^(github:|https:\/\/github\.com\/)/;
 import { checkpoints as checkpointsTable } from "../../db/schema.js";
@@ -115,6 +117,15 @@ export async function createExecution(input) {
     requiredValidators: (input.requiredValidators || []).filter((t) => typeof t === "string").slice(0, 10),
     // Harness-owned dependency installation (network enabled, lifecycle scripts disabled). Off unless asked for.
     install: Boolean(input.install),
+    // MCP servers whose tools this execution may use (explicit opt-in per execution; servers are registered by operators).
+    mcpServers: (() => {
+      const want = [...new Set((input.mcpServers || []).filter((x) => typeof x === "string"))];
+      if (!want.length) return [];
+      const known = Object.keys(loadMcpConfig().servers);
+      const unknown = want.filter((w) => !known.includes(w));
+      if (unknown.length) throw new Error(`MCP server(s) not registered: ${unknown.join(", ")}${known.length ? ` (registered: ${known.join(", ")})` : " (no AEGIS_MCP_CONFIG)"}`);
+      return want;
+    })(),
     verifyTimeoutMs: input.verifyTimeoutMs ? Math.min(Math.max(Number(input.verifyTimeoutMs), 10_000), 1_800_000) : undefined,
     ...(imported ? { importedFrom: { path: imported.source, ...(imported.github ? { github: imported.github } : {}), files: imported.files, bytes: imported.bytes, skipped: { secrets: imported.skipped.secrets.length, symlinks: imported.skipped.symlinks, large: imported.skipped.large.length } } } : {}),
   };
@@ -363,6 +374,12 @@ async function runExecution(id, lease = null) {
   }
   await emit(id, "sandbox.selected", { backend: sb.backend, secure: sb.secure, runtime: sb.runtime || null, rootless: Boolean(sb.rootless), networkIsolation: sb.networkIsolation, filesystemIsolation: sb.filesystemIsolation, ...(sb.secure ? {} : { warning: sb.reasons.join(" ") }) });
 
+  await ensurePlugins(id);
+  if (cfg.mcpServers?.length) {
+    const mgr = await getMcpManager({ onEvent: (type, payload) => emit(id, type, payload).catch(() => {}) });
+    const servers = mgr ? mgr.describe().filter((d) => cfg.mcpServers.includes(d.name)) : [];
+    await emit(id, "mcp.enabled", { servers: servers.map((d) => ({ name: d.name, state: d.state, isolation: d.isolation, network: d.network, tools: d.tools, error: d.lastError })) });
+  }
   const adapter = buildModelClient(
     { provider: ex.provider, model: ex.model, fallbacks: cfg.fallbacks || [], routing: cfg.routing || {} },
     { adapterOptions: cfg.adapterOptions || {}, onEvent: (type, payload) => emit(id, type, payload).catch(() => {}) },
@@ -429,7 +446,7 @@ async function plan(run) {
   let valid = null;
   for (let attempt = 0; attempt < 2 && !valid; attempt++) {
     try {
-      const raw = await callModel(run, "generatePlan", { task: ex.task, classification, listing, memories: mem, tools: toolCatalogForModel().map((t) => t.name) });
+      const raw = await callModel(run, "generatePlan", { task: ex.task, classification, listing, memories: mem, tools: catalogFor({ enabledMcp: cfg.mcpServers || [] }).map((t) => t.name) });
       const v = validatePlan(raw, classification);
       if (v.ok) valid = v.steps;
       else await emit(id, "plan.invalid", { attempt, errorClass: "planning_failure", errors: v.errors });
@@ -780,7 +797,7 @@ function buildModelCtx(run, step, attempt, runNo) {
     allActions: run.cw.ledger,
     attempt,
     workspace: run.ex.workspace,
-    tools: toolCatalogForModel(),
+    tools: catalogFor({ enabledMcp: run.cfg.mcpServers || [] }),
     mode: run.ex.mode,
   };
 }
@@ -826,8 +843,22 @@ async function runAction(run, step, call, attempt, runNo) {
   if (call.tool.startsWith("crustdata_") && !cls.needsCrustdata) return blocked("denied", "permission_denied", "Crustdata may only be used for tasks that require structured company/people intelligence");
   if (call.tool.startsWith("olostep_") && !cls.needsOlostep) return blocked("denied", "permission_denied", "Olostep may only be used for tasks that need external documentation or public web research");
 
-  const policy = decide({ tool: call.tool, args: call.args, mode: ex.mode, profile: ex.profile });
+  const manifest = toolManifest(call.tool);
+  if (manifest?.source === "mcp" && !(run.cfg.mcpServers || []).includes(manifest.server)) {
+    return blocked("denied", "permission_denied", `MCP server '${manifest.server}' is not enabled for this execution`);
+  }
+  let policy = decide({ tool: call.tool, args: call.args, mode: ex.mode, profile: ex.profile, grants: run.cfg.mcpServers?.length ? ["mcp"] : [] });
   const hash = hashAction(call.tool, call.args);
+  // Non-idempotent external side effects: if this exact action was attempted before (e.g. before a crash), a retry is
+  // never automatic. A human must reconcile (check whether it took effect) and approve running it again.
+  if (policy.action !== "deny" && manifest && manifest.sideEffect === "external" && !manifest.idempotent) {
+    const prior = await priorAttempts(id, hash);
+    if (prior.length) {
+      const desc = prior.map((p) => `${p.callId}: ${p.outcome}`).join(", ");
+      policy = { ...policy, action: "approve", risk: maxRiskOf(policy.risk, "HIGH"), reason: `non-idempotent external action already attempted (${desc}); it may have taken effect. Reconcile before approving a retry.` };
+      await emit(id, "tool.reconciliation_required", { tool: call.tool, actionHash: hash, prior, step: step.idx });
+    }
+  }
   if (policy.action === "deny") {
     const again = run.denied.has(hash);
     recordDenial(run, call, hash, policy.reason);
@@ -860,7 +891,7 @@ async function runAction(run, step, call, attempt, runNo) {
     decision = "approved";
   }
 
-  await emit(id, "tool.started", { callId, tool: call.tool, args: call.args, risk: policy.risk, decision, step: step.idx, rationale: call.rationale, provider: ex.provider, model: ex.model });
+  await emit(id, "tool.started", { callId, tool: call.tool, actionHash: hash, args: call.args, risk: policy.risk, decision, step: step.idx, rationale: call.rationale, provider: ex.provider, model: ex.model, toolVersion: manifest?.version, toolSource: manifest?.source });
   let res = await executeTool(call.tool, call.args, { root: ex.runDir, timeoutMs: 60000, maxOutput: 12000, readOnlyPaths: run.readOnlyPaths });
   // Post-execution guard: a script or command must not achieve an effect that was denied (e.g. a python script that
   // deletes a file whose deletion the reviewer rejected). Restore the file and report the bypass.
@@ -870,6 +901,10 @@ async function runAction(run, step, call, attempt, runNo) {
     res = { ...res, ok: false, errorClass: "permission_denied", output: `${res.output}\n[harness] this action modified ${tampered.join(", ")}, which a previous denial protects. The change was reverted.` };
   }
   if (res.sandboxUnavailable) res.errorClass = "sandbox_unavailable";
+  if (res.ok && manifest?.source === "plugin") {
+    const oerr = checkOutput(call.tool, res.output, validateArgs);
+    if (oerr.length) res = { ...res, ok: false, errorClass: "tool_failure", output: `${res.output}\n[harness] output does not match the tool's declared outputSchema: ${oerr.join("; ")}` };
+  }
   await db.insert(toolCalls).values({
     ...base, risk: policy.risk, decision, status: res.ok ? "ok" : "failed", errorClass: res.ok ? null : res.errorClass || "tool_failure", exitCode: res.exitCode ?? null, durationMs: res.durationMs ?? null, sandbox: res.sandbox || null,
     result: { output: res.output, data: res.data, meta: res.meta, files: res.files, exitCode: res.exitCode },
@@ -968,7 +1003,7 @@ export async function previewPlan({ task, provider, model, sourceDir, workspace 
   let source = "model";
   let errors = [];
   try {
-    raw = (await adapter.generatePlan({ task, classification, listing, memories: [], tools: toolCatalogForModel().map((t) => t.name) })).data;
+    raw = (await adapter.generatePlan({ task, classification, listing, memories: [], tools: catalogFor().map((t) => t.name) })).data;
   } catch (e) {
     errors.push(`model error: ${e.message}`);
   }
@@ -1079,4 +1114,26 @@ async function installDependencies(run) {
     await emit(run.id, ok ? "dependencies.installed" : "dependencies.install_failed", { ecosystem: step.ecosystem, exitCode: r.exitCode, durationMs: r.durationMs, output: truncate(`${r.stdout}\n${r.stderr}`.trim(), 2000), ...(r.spawnError ? { error: r.spawnError } : {}) });
     if (!ok) run.cw.errors.push({ step: -1, tool: "install", errorClass: "infrastructure_failure", error: `dependency install failed (exit ${r.exitCode})` });
   }
+}
+
+// ------------------------------------------------------------------ extensions
+let pluginsLoaded = null;
+async function ensurePlugins(id) {
+  if (!pluginsLoaded) pluginsLoaded = loadPlugins();
+  const r = await pluginsLoaded;
+  if ((r.loaded.length || r.errors.length) && id) await emit(id, "plugins.loaded", { loaded: r.loaded, errors: r.errors });
+  return r;
+}
+
+const RISK_ORDER = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+const maxRiskOf = (a, b) => (RISK_ORDER.indexOf(a) >= RISK_ORDER.indexOf(b) ? a : b);
+
+/** Earlier attempts of an action in this execution, from the event log: [{ callId, outcome }]. */
+async function priorAttempts(executionId, actionHash) {
+  const evs = await listEvents(executionId, 0);
+  const started = evs.filter((e) => e.type === "tool.started" && e.payload.actionHash === actionHash);
+  return started.map((e) => {
+    const end = evs.find((x) => (x.type === "tool.finished" || x.type === "tool.failed") && x.payload.callId === e.payload.callId);
+    return { callId: e.payload.callId, outcome: end ? (end.payload.ok ? "succeeded" : `failed (${end.payload.errorClass})`) : "interrupted (outcome unknown)" };
+  });
 }

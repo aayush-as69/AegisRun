@@ -1,17 +1,6 @@
 "use client";
 
-import {
-  Activity,
-  Boxes,
-  Brain,
-  FlaskConical,
-  LayoutDashboard,
-  Menu,
-  PlusCircle,
-  Settings,
-  ShieldCheck,
-  X,
-} from "lucide-react";
+import { Activity, Boxes, Brain, FlaskConical, LayoutDashboard, Menu, PlusCircle, Settings, ShieldCheck, X, Wrench } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -22,6 +11,7 @@ const NAV = [
   { href: "/executions", label: "Executions", icon: Activity },
   { href: "/approvals", label: "Approvals", icon: ShieldCheck },
   { href: "/memory", label: "Memory inspector", icon: Brain },
+  { href: "/tools", label: "Tool registry", icon: Wrench },
   { href: "/benchmarks", label: "Benchmark lab", icon: FlaskConical },
   { href: "/settings", label: "Integrations & settings", icon: Settings },
 ];

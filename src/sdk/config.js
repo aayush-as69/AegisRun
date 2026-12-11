@@ -24,6 +24,7 @@ const SCHEMA = {
   approvals: "object",
   protectedPaths: "array",
   fallbacks: "array",
+  mcpServers: "array",
   routing: "object",
 };
 const SUB = {

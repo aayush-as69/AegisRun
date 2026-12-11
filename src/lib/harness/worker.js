@@ -112,6 +112,7 @@ export function createWorker({
         clearInterval(entry.timer);
         if (await queue.release(jobId, id, "worker shutting down").catch(() => false)) stats.released++;
       }
+      await globalThis.__aegisMcp?.closeAll?.().catch(() => {}); // stop MCP server processes/containers this worker started
       log("info", "worker.stopped", { worker: id, ...stats, unfinished: running.size });
     },
     sweep,
