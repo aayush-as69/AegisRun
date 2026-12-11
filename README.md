@@ -36,7 +36,8 @@ A model that says "all tests pass" is a claim. AegisRun makes it a measurement:
 
 This is an active upgrade. Releases 1–2 (secure foundation, reliable core), the provider layer, API security, the
 SDK/CLI, multi-ecosystem verification, Git workflows, tool plugins/MCP and most of Benchmark Lab 2.0 are implemented
-and tested; context engineering and the UI redesign are not started. The full matrix is in [`docs/ROADMAP.md`](docs/ROADMAP.md), the audit that
+and tested, as are the Command Center, Security Center and Context Inspector; context engineering, the Audit Explorer and
+Workflow Studio are not started. The full matrix is in [`docs/ROADMAP.md`](docs/ROADMAP.md), the audit that
 drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 
 | Capability | State |
@@ -55,7 +56,8 @@ drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 | Git workflows: diff viewer, patch export, apply verified changes to your repo on a branch (never pushes), PR body, GitHub import | ✅ |
 | Versioned tool manifests, plugins, MCP servers (sandboxed, allowlisted, credential-isolated, injection-filtered) | ✅ |
 | Benchmark Lab: 5 modes incl. a basic tool-calling agent and ablations, 7 scenarios, repeated trials, confidence intervals, paired tests, reproducible JSON/Markdown reports | ✅ with the mock provider; ⚠️ no real-provider batch run yet |
-| Context engineering, UI redesign | ❌ not started |
+| UI: Command Center, Security Center, per-call Context Inspector, Ctrl/⌘+K palette; Playwright end-to-end tests against a real server, worker and sandbox | ✅ |
+| Context engineering beyond the inspector, Audit Explorer, Workflow Studio | ❌ not started |
 
 ## Quick start
 
@@ -118,8 +120,9 @@ npm test        # unit + security + integration; integration uses TEST_DATABASE_
 npm run lint
 ```
 
-Latest run: **174/174 passed** (130 unit/security incl. real-container adversarial tests and provider contract tests,
-44 integration incl. a SIGKILLed worker process, auth, SDK/CLI, rollback, fork, MCP and every benchmark mode). Details and what is not covered: [`docs/TESTING.md`](docs/TESTING.md).
+Latest run, fresh clone on a new database: **184/185** — 134/134 unit/security, 46/46 integration (incl. a SIGKILLed
+worker process, auth, SDK/CLI, rollback, fork, MCP and every benchmark mode), 4/5 browser end-to-end; the palette test
+fails intermittently (1 in 5 runs, cause not yet found). Details: [`docs/TESTING.md`](docs/TESTING.md).
 
 ## Benchmark (mock provider — simulated)
 

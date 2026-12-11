@@ -18,11 +18,16 @@ Create tokens with `aegisrun token create` or `POST /api/tokens` (admin).
 Tokens may be limited to workspaces; executions outside the scope return `404`. Aggregate endpoints (metrics,
 benchmarks, memory, integrations) need a token scoped to `*`. Errors: `401` (missing/invalid/expired/revoked token),
 `403` (role, scope or ownership), `429` with `Retry-After` (per-token read/write limits; per-client failed sign-ins).
+Only a presented-but-invalid credential counts as a failed sign-in: successful sign-ins and requests that carry no
+credential at all never do.
 
 | Method | Path | Description |
 |---|---|---|
 | GET / POST / DELETE | `/api/auth/session` | who am I / exchange `{token}` for the session cookie / sign out |
 | GET / POST / DELETE | `/api/tokens` | admin: list / create `{name, role, workspaces?, expiresInDays?}` (secret returned once) / revoke `?id=` |
+| GET | `/api/command` | Command Center: non-terminal executions with step progress, worker lease and heartbeat age, pending approvals (oldest first), workers alive in the last two lease periods, queue counts, last-24 h outcomes, and attention items (stalled lease, no live job, slow risky approval, queued work with no worker, dead-lettered jobs, paused runs). Workspace-scoped. |
+| GET | `/api/security?days=1..90` | Security Center (token scoped to `*`): posture (sandbox, auth, tools) and findings, incidents (bypass blocked, injection neutralised, sandbox unavailable, reconciliation required, high-risk blocks, protected-file tampering), blocked-action reasons, approval decisions, audit chains of the 20 most recent executions re-verified on request; token hygiene for admins only. |
+| GET | `/api/executions/:id/context` | Context Inspector: every model call with the measured profile of what it was sent (tokens per section of the exact provider payload, budget, compaction count, retrieved memory ids, tools offered, ledger entries sent/dropped, failure evidence excerpt) and every compaction. |
 | GET | `/api/tools` | every tool manifest (version, source, risk, side effect, idempotency, permissions, timeout), plugin load errors, MCP servers (`?health=1` pings them) |
 | GET | `/api/executions/:id/diff` | `{files:[{path,status,additions,deletions,binary}], patch}`; `?file=` one file; `?format=patch` downloads the patch |
 | POST | `/api/executions/:id/fork` | `{checkpointId?, provider?, model?}` → new execution continuing from that checkpoint (202) |

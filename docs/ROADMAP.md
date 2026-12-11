@@ -74,8 +74,16 @@ automated tests in this repository. "Partial" says exactly what exists. Nothing 
 
 ## Release 6 — Product experience
 
-UI redesign, Execution Command Center, Workflow Studio, command palette, Security Center, Audit Explorer: **not started.**
-The existing UI was updated for the new states and pause/resume. Deployment hardening: **partial** (separate web/worker
+| Item | Status |
+|---|---|
+| Execution Command Center (live runs with step progress, worker heartbeats, approval queue, attention items) | **Done** — home page, `/api/command` |
+| Security Center (posture findings, incidents, blocked-action reasons, approval decisions, live audit re-verification, admin-only token hygiene) | **Done** — `/security`, `/api/security`; prompt-injection detections are now recorded as `security.injection_detected` events |
+| Context Inspector (per model call: tokens per section of the exact provider payload, budget, compactions, memories, tools offered) | **Done** — Context tab on every execution |
+| Command palette (Ctrl/⌘+K: pages and executions, keyboard-operable) | **Done** |
+| Browser end-to-end tests (Playwright, real server + worker + sandbox) | **Done** — `npm run test:e2e`, part of `npm test` and CI |
+| Workflow Studio, Audit Explorer, a full visual redesign | **Not started** (the existing visual style is kept) |
+
+The old dashboard is kept as **Insights**. Deployment hardening: **partial** (separate web/worker
 images, compose, health checks, migrations, backup procedure; images not built here because Docker Hub was unreachable).
 Flagship demo scenario: **partial** — repair scenario and "cannot be completed safely" scenario run as integration tests;
 no scripted walkthrough with a real model.
@@ -104,6 +112,6 @@ no scripted walkthrough with a real model.
 ## Next steps, in priority order
 
 2. Run Benchmark Lab against at least one real provider and publish the report; add security-trap, dependency and flaky-test scenarios.
-3. UI rework (Command Center, Context Inspector, Security Center) and browser E2E tests.
-4. Context engineering and repository intelligence.
+3. Context engineering and repository intelligence (the Context Inspector now shows where tokens go, which is the baseline for that work).
+4. Audit Explorer and Workflow Studio.
 5. HTTP/Playwright validators; Rust/Java/C toolchains in an extended sandbox image.
