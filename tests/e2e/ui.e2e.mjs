@@ -125,7 +125,9 @@ test("command palette: Ctrl+K finds pages and executions and is keyboard-operabl
   const latest = (await pool.query("SELECT id FROM executions WHERE kind = 'task' ORDER BY created_at DESC LIMIT 1")).rows[0].id;
   await page.keyboard.press("Control+k");
   await dialog.waitFor();
+  assert.equal(await page.inputValue("[role=combobox]"), "", "a reopened palette starts empty (it used to keep the previous query)");
   await page.keyboard.type(latest);
+  assert.equal(await page.inputValue("[role=combobox]"), latest);
   // Scoped to the dialog: the page behind it can have <option> elements of its own (the Security center's select).
   await dialog.getByRole("option", { name: new RegExp(latest) }).waitFor({ timeout: 15000 }).catch(async (e) => {
     const typed = await page.inputValue("[role=combobox]").catch(() => "?");

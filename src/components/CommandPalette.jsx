@@ -2,7 +2,7 @@
 
 import { CornerDownLeft, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getJson } from "@/lib/client";
 
 /**
@@ -10,13 +10,6 @@ import { getJson } from "@/lib/client";
  * arrows move, Enter opens, Escape closes; focus returns to where it was.
  */
 export default function CommandPalette({ pages, open, onOpenChange }) {
-  const router = useRouter();
-  const [q, setQ] = useState("");
-  const [active, setActive] = useState(0);
-  const [execs, setExecs] = useState(null);
-  const input = useRef(null);
-  const restore = useRef(null);
-
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -27,15 +20,29 @@ export default function CommandPalette({ pages, open, onOpenChange }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onOpenChange]);
+  // The dialog is mounted fresh on every opening, so it always starts empty. (Keeping its state between openings and
+  // clearing it in an effect raced fast typing: the new query was appended to the previous one.)
+  return open ? <PaletteDialog pages={pages} onClose={() => onOpenChange(false)} /> : null;
+}
+
+function PaletteDialog({ pages, onClose }) {
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
+  const [execs, setExecs] = useState(null);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
-    if (!open) return;
-    restore.current = document.activeElement;
-    setQ("");
-    setActive(0);
-    getJson("/api/executions?kind=task").then((d) => setExecs(d.executions || [])).catch(() => setExecs([]));
-    return () => restore.current?.focus?.();
-  }, [open]);
+    const restore = document.activeElement;
+    let alive = true;
+    getJson("/api/executions?kind=task")
+      .then((d) => alive && setExecs(d.executions || []))
+      .catch((e) => alive && (setExecs([]), setLoadError(e.message)));
+    return () => {
+      alive = false;
+      if (restore && restore !== document.body) restore.focus?.();
+    };
+  }, []);
 
   const items = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -49,17 +56,13 @@ export default function CommandPalette({ pages, open, onOpenChange }) {
     return [...pageItems, ...execItems];
   }, [q, pages, execs]);
 
-  useEffect(() => setActive(0), [q]);
-
-  if (!open) return null;
-
   const go = (item) => {
     if (!item) return;
-    onOpenChange(false);
+    onClose();
     router.push(item.href);
   };
   const onKeyDown = (e) => {
-    if (e.key === "Escape") onOpenChange(false);
+    if (e.key === "Escape") onClose();
     else if (e.key === "ArrowDown") {
       e.preventDefault();
       setActive((a) => Math.min(a + 1, items.length - 1));
@@ -74,15 +77,17 @@ export default function CommandPalette({ pages, open, onOpenChange }) {
 
   let lastGroup = null;
   return (
-    <div className="palette-backdrop" onMouseDown={() => onOpenChange(false)}>
+    <div className="palette-backdrop" onMouseDown={onClose}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
         <div className="palette-input">
           <Search size={15} />
           <input
-            ref={input}
             autoFocus
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setActive(0);
+            }}
             placeholder="Go to a page or find an execution by id, task, status…"
             role="combobox"
             aria-expanded="true"
@@ -114,7 +119,7 @@ export default function CommandPalette({ pages, open, onOpenChange }) {
               ];
             })
           ) : (
-            <li className="palette-empty">{execs === null ? "Loading executions…" : "Nothing matches."}</li>
+            <li className="palette-empty">{execs === null ? "Loading executions…" : loadError ? `Could not load executions: ${loadError}` : "Nothing matches."}</li>
           )}
         </ul>
       </div>
