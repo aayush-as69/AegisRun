@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { STEP_TOOLS, toolsForStep, argSignature, compactTool, fullTool } from "../../src/lib/harness/context-policy.js";
+import { STEP_TOOLS, STEP_CONTRACTS, stepContract, TOOL_SCOPE_NOTE, toolsForStep, argSignature, compactTool, fullTool } from "../../src/lib/harness/context-policy.js";
 import { wirePayload } from "../../src/lib/harness/adapters/index.js";
 import { TOOLS } from "../../src/lib/harness/tools.js";
 import { listToolManifests, offerableTools } from "../../src/lib/harness/tool-registry.js";
@@ -93,4 +93,13 @@ test("schema patterns are enforced for trusted tools, and MCP-supplied patterns 
   const c = cleanServerSchema({ type: "object", properties: { pattern: { type: "string", pattern: "(a+)+$" }, q: { type: "string", pattern: "^x" } } });
   assert.equal(c.patternsDropped, 2);
   assert.deepEqual(c.schema.properties, { pattern: { type: "string" }, q: { type: "string" } }, "an argument that happens to be named 'pattern' is kept");
+});
+
+test("every scoped step kind tells the model what the step is for", () => {
+  for (const kind of Object.keys(STEP_TOOLS)) assert.ok(STEP_CONTRACTS[kind]?.length > 20, kind);
+  // The contract that fixed the real-model baseline loop: record, do not fix, the fix step comes later.
+  assert.match(stepContract("baseline"), /do not fix anything here/i);
+  assert.match(stepContract("verify"), /do not change files/i);
+  assert.equal(stepContract("custom"), null);
+  assert.match(TOOL_SCOPE_NOTE, /only the tools listed/i);
 });

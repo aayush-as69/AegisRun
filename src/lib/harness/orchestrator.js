@@ -18,7 +18,7 @@ import { detectBackend, sandboxUnavailableError, runSandboxed } from "./sandbox.
 import { createVault, vaultDirFor, readOnlyMountsFor } from "./protected.js";
 import { acceptanceGate } from "./acceptance.js";
 import { contextProfile } from "./context-inspect.js";
-import { toolsForStep, compactTool, fullTool } from "./context-policy.js";
+import { toolsForStep, compactTool, fullTool, stepContract, TOOL_SCOPE_NOTE } from "./context-policy.js";
 import * as queue from "./queue.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -823,13 +823,14 @@ function buildModelCtx(run, step, attempt, runNo) {
   const stepActions = run.cw.stepActions(step.idx, runNo);
   return {
     ...run.cw.view({ ...sv, description: step.description }),
-    step: { ...sv, description: step.description },
+    step: { ...sv, description: step.description, ...(stepContract(step.kind) ? { contract: stepContract(step.kind) } : {}) },
     stepActions,
     allActions: run.cw.ledger,
     attempt,
     workspace: run.ex.workspace,
     // Step-scoped, compact tool list for choosing; the chosen tool's full schema is added for generateAction.
     tools: toolsForStep(step.kind, offerableTools({ enabledMcp: run.cfg.mcpServers || [] })).map(compactTool),
+    toolScope: TOOL_SCOPE_NOTE,
     mode: run.ex.mode,
   };
 }
