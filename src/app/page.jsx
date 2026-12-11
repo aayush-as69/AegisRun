@@ -1,5 +1,5 @@
-import Dashboard from "@/components/Dashboard";
+import CommandCenter from "@/components/CommandCenter";
 
-export default function DashboardPage() {
-  return <Dashboard />;
+export default function CommandCenterPage() {
+  return <CommandCenter />;
 }

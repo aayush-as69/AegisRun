@@ -116,7 +116,7 @@ export default function Dashboard() {
     <>
       <div className="between">
         <div>
-          <h1 className="page-title">Execution control plane</h1>
+          <h1 className="page-title">Insights</h1>
           <p className="page-sub">
             AegisRun plans, sandboxes, verifies and audits autonomous developer workflows. Every success claim is backed by an
             exit code from a deterministic validator — never by a model&apos;s opinion.

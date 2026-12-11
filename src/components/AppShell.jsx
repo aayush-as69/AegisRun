@@ -1,15 +1,18 @@
 "use client";
 
-import { Activity, Boxes, Brain, FlaskConical, LayoutDashboard, Menu, PlusCircle, Settings, ShieldCheck, X, Wrench } from "lucide-react";
+import { Activity, BarChart3, Boxes, Brain, FlaskConical, LayoutDashboard, Menu, PlusCircle, Search, Settings, ShieldAlert, ShieldCheck, X, Wrench } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import CommandPalette from "@/components/CommandPalette";
 
 const NAV = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/new", label: "New execution", icon: PlusCircle },
-  { href: "/executions", label: "Executions", icon: Activity },
-  { href: "/approvals", label: "Approvals", icon: ShieldCheck },
+  { href: "/", label: "Command center", icon: LayoutDashboard, keywords: "home dashboard live running workers queue" },
+  { href: "/new", label: "New execution", icon: PlusCircle, keywords: "create start run task" },
+  { href: "/executions", label: "Executions", icon: Activity, keywords: "runs history" },
+  { href: "/approvals", label: "Approvals", icon: ShieldCheck, keywords: "approve reject pending" },
+  { href: "/security", label: "Security center", icon: ShieldAlert, keywords: "incidents blocked injection audit tokens posture" },
+  { href: "/insights", label: "Insights", icon: BarChart3, keywords: "metrics charts success rate" },
   { href: "/memory", label: "Memory inspector", icon: Brain },
   { href: "/tools", label: "Tool registry", icon: Wrench },
   { href: "/benchmarks", label: "Benchmark lab", icon: FlaskConical },
@@ -22,6 +25,7 @@ export default function AppShell({ children }) {
   const [pending, setPending] = useState(null);
   const [sandbox, setSandbox] = useState(null);
   const [principal, setPrincipal] = useState(null);
+  const [palette, setPalette] = useState(false);
 
   useEffect(() => {
     setOpen(false);
@@ -141,6 +145,9 @@ export default function AppShell({ children }) {
             <span className="badge tone-violet">verification-first</span>
           </div>
           <div className="row" style={{ gap: 8 }}>
+            <button className="btn btn-sm palette-trigger" onClick={() => setPalette(true)} aria-label="Open command palette (Ctrl+K)">
+              <Search size={12} /> <span className="desktop-only">Search</span> <kbd className="desktop-only">Ctrl K</kbd>
+            </button>
             {pending > 0 ? (
               <Link href="/approvals" className="badge tone-amber">
                 <ShieldCheck size={12} /> {pending} pending approval{pending === 1 ? "" : "s"}
@@ -154,6 +161,7 @@ export default function AppShell({ children }) {
           </div>
         </header>
         <main className="content fade-up">{children}</main>
+        <CommandPalette pages={NAV} open={palette} onOpenChange={setPalette} />
       </div>
     </div>
   );
