@@ -18,6 +18,7 @@ import { detectBackend, sandboxUnavailableError, runSandboxed } from "./sandbox.
 import { createVault, vaultDirFor, readOnlyMountsFor } from "./protected.js";
 import { acceptanceGate } from "./acceptance.js";
 import { contextProfile } from "./context-inspect.js";
+import { toolsForStep, compactTool, fullTool } from "./context-policy.js";
 import * as queue from "./queue.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,7 +26,7 @@ import { importDirectory } from "./workspace-import.js";
 import { snapshotWorkspace, restoreWorkspace, cloneForFork, workspaceDigest } from "./snapshot.js";
 import { detectEcosystems, installPlan } from "./ecosystems.js";
 import { cloneGitHub } from "./gitflow.js";
-import { catalogFor, toolManifest, loadPlugins, checkOutput } from "./tool-registry.js";
+import { catalogFor, toolManifest, loadPlugins, checkOutput, offerableTools } from "./tool-registry.js";
 import { getMcpManager, loadMcpConfig } from "./mcp.js";
 
 const GITHUB_RE = /^(github:|https:\/\/github\.com\/)/;
@@ -744,7 +745,9 @@ async function executeStep(run, step) {
         modelSummary = String(sel.summary || "");
         break;
       }
-      gen = await callModel(run, "generateAction", ctx, sel.tool);
+      if (!ctx.tools.some((t) => t.name === sel.tool)) await emit(id, "context.off_catalog_tool", { step: step.idx, kind: step.kind, tool: sel.tool, note: "chosen tool was not offered for this step; it still goes through validation and policy" });
+      const chosen = offerableTools({ enabledMcp: run.cfg.mcpServers || [] }).find((t) => t.name === sel.tool);
+      gen = await callModel(run, "generateAction", { ...ctx, tools: chosen ? [fullTool(chosen)] : [] }, sel.tool);
     } catch (e) {
       if (e instanceof BudgetExceeded) throw e;
       return stepFailed(run, step, { kind: "planning_failure", summary: e.message });
@@ -825,7 +828,8 @@ function buildModelCtx(run, step, attempt, runNo) {
     allActions: run.cw.ledger,
     attempt,
     workspace: run.ex.workspace,
-    tools: catalogFor({ enabledMcp: run.cfg.mcpServers || [] }),
+    // Step-scoped, compact tool list for choosing; the chosen tool's full schema is added for generateAction.
+    tools: toolsForStep(step.kind, offerableTools({ enabledMcp: run.cfg.mcpServers || [] })).map(compactTool),
     mode: run.ex.mode,
   };
 }

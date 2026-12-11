@@ -28,7 +28,17 @@ function parseJson(text) {
  */
 export function wirePayload(payload) {
   const { allActions, ...rest } = payload || {};
-  return allActions ? { ...rest, ledger: allActions.slice(-40).map((a) => ({ id: a.id, step: a.step, tool: a.tool, ok: a.ok, meta: a.meta })) } : rest;
+  const out = allActions ? { ...rest, ledger: allActions.slice(-40).map((a) => ({ id: a.id, step: a.step, tool: a.tool, ok: a.ok, meta: a.meta })) } : rest;
+  // Not twice: the view's copy of the current step, and this step's actions that are already in recentActions.
+  if (out.step && out.currentStep && out.currentStep.idx === out.step.idx) delete out.currentStep;
+  if (Array.isArray(out.stepActions) && Array.isArray(out.recentActions)) {
+    const recent = new Set(out.recentActions.map((a) => a.id));
+    const rest2 = out.stepActions.filter((a) => !recent.has(a.id));
+    if (rest2.length) out.stepActions = rest2;
+    else delete out.stepActions;
+    if (rest2.length < (payload.stepActions || []).length) out.stepActionsInRecent = true;
+  }
+  return out;
 }
 
 /** Base class for real LLM providers: subclasses only implement complete(system, user). */
