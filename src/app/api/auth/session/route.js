@@ -1,5 +1,5 @@
-import { json, bad, guard, denied } from "@/lib/api.js";
-import { principalFromToken, authConfig, rateLimit, clientKey } from "@/lib/harness/auth.js";
+import { json, bad, guard, denied } from "../../../../lib/api.js";
+import { principalFromToken, authConfig, rateLimit, rateLimitPeek, clientKey } from "../../../../lib/harness/auth.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -20,12 +20,17 @@ export async function GET(req) {
 
 /** Exchange an API token for an HttpOnly, SameSite=Strict session cookie (used by the web UI). */
 export async function POST(req) {
-  const rl = await rateLimit(clientKey(req), "auth_fail");
+  // Only failed attempts count towards the limit; a blocked client is refused before the token is even checked.
+  const key = clientKey(req);
+  const rl = await rateLimitPeek(key, "auth_fail");
   if (!rl.ok) return json({ error: "too many sign-in attempts" }, 429, { "Retry-After": String(rl.resetSeconds) });
   const { token } = await req.json().catch(() => ({}));
   if (typeof token !== "string") return bad("token is required");
   const p = await principalFromToken(token.trim());
-  if (!p) return bad("invalid, expired or revoked token", 401);
+  if (!p) {
+    await rateLimit(key, "auth_fail");
+    return bad("invalid, expired or revoked token", 401);
+  }
   return new Response(JSON.stringify({ ok: true, principal: { id: p.id, name: p.name, role: p.role, workspaces: p.workspaces } }), {
     status: 200,
     headers: { "Content-Type": "application/json", "Set-Cookie": cookie(token.trim(), 12 * 3600, req) },

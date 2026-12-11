@@ -1,6 +1,6 @@
 import { recoverOrphans, getExecution } from "./harness/orchestrator.js";
 import { ensureInlineWorker } from "./harness/worker.js";
-import { authenticate, can, rateLimit, clientKey, AuthError, inScope } from "./harness/auth.js";
+import { authenticate, can, rateLimit, clientKey, AuthError, inScope, credentialFrom } from "./harness/auth.js";
 
 export const json = (data, status = 200, headers = {}) => Response.json(data, { status, headers });
 export const bad = (message, status = 400) => Response.json({ error: message }, { status });
@@ -33,6 +33,8 @@ export async function guard(req, perm, { resource, global = false } = {}) {
     principal = await authenticate(req);
   } catch (e) {
     if (!(e instanceof AuthError)) throw e;
+    // A request with no credential at all (a page polling before sign-in) is not a guessing attempt; don't count it.
+    if (!credentialFrom(req.headers)) return json({ error: e.message }, e.status);
     const rl = await rateLimit(clientKey(req), "auth_fail");
     if (!rl.ok) return json({ error: "too many failed authentication attempts" }, 429, { "Retry-After": String(rl.resetSeconds) });
     return json({ error: e.message }, e.status);

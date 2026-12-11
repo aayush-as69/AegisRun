@@ -164,4 +164,13 @@ export async function rateLimit(key, bucket) {
   return { ok: count <= limit, remaining: Math.max(0, limit - count), limit, resetSeconds: r.rows[0].reset };
 }
 
+/** Current-window count for a key without adding to it (used so a successful sign-in never counts as a failure). */
+export async function rateLimitPeek(key, bucket) {
+  const limit = RATE_LIMITS()[bucket];
+  if (!limit || limit <= 0) return { ok: true, limit: 0, resetSeconds: 0 };
+  const r = await pool.query(`SELECT count, 60 - extract(second from now())::int AS reset FROM rate_limits WHERE key = $1 AND window_start = date_trunc('minute', now())`, [`${bucket}:${key}`]);
+  const count = r.rows[0]?.count ?? 0;
+  return { ok: count < limit, limit, resetSeconds: r.rows[0]?.reset ?? 60 - new Date().getSeconds() };
+}
+
 export const clientKey = (req) => (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || req.headers.get("x-real-ip") || "local";

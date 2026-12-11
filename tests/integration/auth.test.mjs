@@ -100,6 +100,22 @@ test("repeated failed sign-ins from one client are throttled", async () => {
   }
 });
 
+test("successful sign-ins and requests without credentials never count as failed attempts", async () => {
+  const { POST: signIn } = await import("../../src/app/api/auth/session/route.js");
+  process.env.AEGIS_RATE_LIMIT_AUTH_FAIL_PER_MIN = "2";
+  try {
+    const { token } = await createToken({ name: `rl-${Date.now()}`, role: "viewer" });
+    const ip = `198.51.100.${Math.floor(Math.random() * 250) + 1}-${Date.now()}`;
+    const post = (t) => signIn(new Request("http://localhost:3000/api/auth/session", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify({ token: t }) }));
+    for (let i = 0; i < 5; i++) assert.equal((await post(token)).status, 200, "valid sign-ins are not throttled");
+    for (let i = 0; i < 5; i++) assert.equal((await guard(req({ "x-forwarded-for": ip }), "read")).status, 401, "no credential: 401, never 429");
+    assert.deepEqual([(await post("aeg_bad1")).status, (await post("aeg_bad2")).status, (await post("aeg_bad3")).status], [401, 401, 429]);
+    assert.equal((await post(token)).status, 429, "once blocked, the client is refused until the window resets");
+  } finally {
+    delete process.env.AEGIS_RATE_LIMIT_AUTH_FAIL_PER_MIN;
+  }
+});
+
 test("approval decisions record who decided", async () => {
   const aid = `appr_t${Date.now().toString(36)}`;
   await pool.query("insert into approvals (id, execution_id, tool, action_hash, risk, status) values ($1, 'exec_authtest', 'delete_file', 'h', 'HIGH', 'pending')", [aid]);
