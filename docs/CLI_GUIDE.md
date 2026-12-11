@@ -32,6 +32,8 @@ aegisrun run --task "Fix the failing tests" --workspace ./repo --provider openai
 | `inspect <id>` | every state transition with reason and actor, acceptance verdict, latest verification round |
 | `pause / resume / cancel <id>` | pause checkpoints at the next step boundary; resume continues from the checkpoint |
 | `approvals [id]`, `approve <approvalId> [--reject] [--note …]` | pending approvals and decisions |
+| `tools` | every tool's manifest |
+| `mcp [--health]` | registered MCP servers: state, isolation, credentials passed, exposed and withheld tools |
 | `checkpoints <id>` | checkpoints with their workspace snapshot ids |
 | `rollback <id> [checkpointId]` | restore a PAUSED execution's workspace to a checkpoint; `resume` continues from that step |
 | `fork <id> [checkpointId] [--provider p] [--wait]` | new execution continuing from a checkpoint, optionally on another provider |
@@ -74,6 +76,7 @@ budgets: { contextTokens: 6000, maxTotalTokens: 400000 }
 retry: { limit: 3 }
 approvals: { timeoutMinutes: 30 }
 protectedPaths: [acceptance/]
+mcpServers: [docs]           # MCP servers this run may use (registered by an operator in AEGIS_MCP_CONFIG)
 ```
 
 Unknown keys and wrong types are errors. Policies: `read-only` = observe/strict, `approval-required` = assisted/standard,

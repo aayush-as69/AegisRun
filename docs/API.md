@@ -23,6 +23,7 @@ benchmarks, memory, integrations) need a token scoped to `*`. Errors: `401` (mis
 |---|---|---|
 | GET / POST / DELETE | `/api/auth/session` | who am I / exchange `{token}` for the session cookie / sign out |
 | GET / POST / DELETE | `/api/tokens` | admin: list / create `{name, role, workspaces?, expiresInDays?}` (secret returned once) / revoke `?id=` |
+| GET | `/api/tools` | every tool manifest (version, source, risk, side effect, idempotency, permissions, timeout), plugin load errors, MCP servers (`?health=1` pings them) |
 | GET | `/api/executions/:id/diff` | `{files:[{path,status,additions,deletions,binary}], patch}`; `?file=` one file; `?format=patch` downloads the patch |
 | POST | `/api/executions/:id/fork` | `{checkpointId?, provider?, model?}` → new execution continuing from that checkpoint (202) |
 

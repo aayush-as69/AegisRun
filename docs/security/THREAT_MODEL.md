@@ -21,6 +21,8 @@
 | 13 | Test-oracle tampering ("make tests pass by editing tests") | Writes to protected paths denied; protected files mounted read-only; oracle vaulted outside the workspace and restored for every verification; `protected_integrity` validator; acceptance gate | vault + container tests |
 | 14 | Denial bypass (rejected delete retried as `rm`/`mv`/empty write, or via a script) | effect-based pre-check; post-execution restore of protected targets | bypass tests |
 | 15 | Host code execution via planted git config | hardened host git; `.git` read-only in sandbox | git escape test |
+| 16 | Malicious or compromised MCP server (prompt injection via tool descriptions/schemas/results, credential theft, network exfiltration, exposing dangerous tools) | explicit registration and per-execution opt-in; allowlist; server runs in the sandbox without network by default; only declared env vars; metadata and results scanned, injected text withheld/removed, outputs wrapped as data; HIGH-risk default with approval | `mcp.test.mjs`, `mcp-execution.test.mjs` |
+| 17 | Retrying a non-idempotent external action after a crash (double charge, duplicate message) | manifest `sideEffect`/`idempotent`; earlier attempts found by action hash force human reconciliation | `mcp-execution.test.mjs` |
 
 ## Known limitations (honest)
 

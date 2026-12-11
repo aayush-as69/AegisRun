@@ -21,14 +21,15 @@ Exit code is non-zero on any failure. `AEGIS_TEST_VERBOSE=0` hides failure detai
 Environment: Linux, Node 22.23, PostgreSQL 16, Docker 29.10 (runc), sandbox image assembled from the host's Python 3.13,
 Node 22 and Go 1.24 because Docker Hub was unreachable from the build host (the published `sandbox.Dockerfile` is what CI
 builds). The full run takes about 25 minutes, mostly real container and toolchain work.
+The Tool registry page was checked in a real browser with two MCP servers registered (health check, allowlists, filters).
 
 The diff viewer was also checked in a real browser (Playwright) against a completed run: sign-in, Changes tab, file
 switching, unified and side-by-side views, verification chips, and the audit badge.
 
 ```
-== unit + security: 111/111 passed, 0 failed, 0 skipped
-== integration: 37/37 passed, 0 failed, 0 skipped
-TOTAL: 148/148 passed, 0 failed, 0 skipped
+== unit + security: 123/123 passed, 0 failed, 0 skipped
+== integration: 40/40 passed, 0 failed, 0 skipped
+TOTAL: 163/163 passed, 0 failed, 0 skipped
 ```
 
 A live check against `next start` also confirmed: 401 without a token, 403 for a viewer creating an execution, 400
@@ -59,6 +60,9 @@ Also run: `npm run lint` (0 problems), `next build` (succeeds), `npm audit --omi
 | `checkpoints` (integration) | every step checkpoint has a snapshot; pause → rollback to an earlier checkpoint → resume → COMPLETED with restored digest; rollback refused unless PAUSED; fork resumes (not re-plans), own vault and run dir, source untouched, chains valid; fork refused while running |
 | `ecosystems` | detection for 6 ecosystems; Node validators from scripts (placeholder ignored, missing deps flagged); install plans; toolchain commands allowed but installs/downloads denied; sealed `package.json` scripts; **real** `npm test` pass/fail and a rewritten `"test": "exit 0"` still failing; installed `node_modules` reaching the snapshot; **real** `go build/vet/test`; a missing toolchain is "could not run", never a pass |
 | `gitflow` | change list and patch exclude harness files and caches; apply to source; branch + commit as the repository's own user, no tool attribution, no remote; refusals (unverified, changed-since-import, file added in source, dirty repo, not imported, bad branch name); PR body from evidence |
+| `tool-registry` | complete manifests for all built-ins; validation (names, semver, unknown permissions, timeouts, external side effects, non-idempotent external below HIGH); built-ins cannot be replaced; registered tools go through policy and dispatch; MCP tools hidden and denied without opt-in; plugin loading (good, invalid, throwing); output schemas |
+| `mcp` | config validation; only referenced env vars resolved; sandbox spawn spec (no network, read-only, no secret on argv, no docker socket); discovery with pagination registers only allowlisted tools, reports withheld and missing, conservative defaults, per-tool overrides; **injected text in tool descriptions and schema descriptions withheld**; results wrapped and injection lines removed; server sees only declared env; timeouts; crash → restart → restart limit; health; **real sandboxed server in a container without network** |
+| `mcp-execution` (integration) | in a real execution: LOW-risk MCP tool runs, HIGH-risk needs approval, **second attempt of a non-idempotent external action requires reconciliation**, tools of a non-enabled server blocked, server-declared schema enforced, tool version/source/action hash recorded; without opt-in nothing is callable; unknown servers rejected at creation |
 | `orchestrator` (integration) | repo repair completes only via VERIFYING with gate evidence and valid chain, every transition has a reason; read-only task ends FAILED with no modification; fail-closed blocks before any tool runs; BUDGET_EXCEEDED; pause → PAUSED stays paused → resume → COMPLETED; **SIGKILL of a real worker process → another worker resumes from checkpoint → COMPLETED, same job, chain valid**; duplicate submissions; no implicit provider |
 
 ## Not covered (open)

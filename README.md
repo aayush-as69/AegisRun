@@ -53,7 +53,8 @@ drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 | JavaScript SDK (local + remote), CLI, `aegisrun.yaml`, local repo import | ✅ |
 | Verification: Python, Node (npm scripts), Go run for real; Rust/Java/C wired but toolchains not in the image; tests, runner configs and `package.json` scripts sealed | ✅ / ⚠️ |
 | Git workflows: diff viewer, patch export, apply verified changes to your repo on a branch (never pushes), PR body, GitHub import | ✅ |
-| MCP/plugins, context engineering, Benchmark Lab 2.0, UI redesign | ❌ not started |
+| Versioned tool manifests, plugins, MCP servers (sandboxed, allowlisted, credential-isolated, injection-filtered) | ✅ |
+| Context engineering, Benchmark Lab 2.0, UI redesign | ❌ not started |
 
 ## Quick start
 

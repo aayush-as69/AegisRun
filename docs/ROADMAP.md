@@ -58,7 +58,10 @@ automated tests in this repository. "Partial" says exactly what exists. Nothing 
 | Local repository import (CLI/SDK only) | **Done** |
 | GitHub import (public repos, CLI/SDK), patch export, changed-file tracking, apply to source with conflict detection, branch + commit as the user (never pushes), PR title/body from evidence, diff viewer (unified + side by side, file tree, verification chips) | **Done** |
 | Pushing branches / opening PRs on the user's behalf, git worktrees, private-repo import with credentials | **Not started** (pushing needs explicit authorization by design) |
-| Versioned tool plugin manifests, MCP integration | **Not started** |
+| Versioned tool manifests (all tools), plugin loading with validation, output schemas | **Done** |
+| MCP (stdio): explicit registration, discovery, allowlists, sandboxed servers, credential isolation, schema validation, approval, health/restart, untrusted output and metadata | **Done** |
+| Reconciliation before retrying non-idempotent external actions | **Done** |
+| MCP HTTP/SSE transports, resources/prompts, browser-automation and database-inspection tools | **Not started** |
 
 ## Release 5 — Measurable reliability
 
@@ -100,7 +103,6 @@ no scripted walkthrough with a real model.
 
 ## Next steps, in priority order
 
-1. Versioned tool manifests and MCP with allowlists and credential isolation.
 2. Benchmark Lab 2.0 with real providers, ablations and variance reporting.
 3. UI rework (Command Center, Context Inspector, Security Center) and browser E2E tests.
 4. Context engineering and repository intelligence.
