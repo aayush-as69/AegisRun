@@ -90,3 +90,23 @@ test("every non-standalone mode declares its ablations explicitly", () => {
   assert.deepEqual(MODES.harness.ablations, []);
   assert.deepEqual(MODES.agent.ablations.sort(), ["recovery", "verification"]);
 });
+
+test("runs that failed because the provider was unavailable are excluded from every rate and counted", async () => {
+  const { PROVIDER_UNAVAILABLE, infrastructureFailure } = await import("../../src/lib/harness/bench-stats.js");
+  for (const m of ["HTTP 503: high demand", "circuit open for gemini:x", "HTTP 429: quota", "network error: fetch failed", "model unavailable for diagnosis"]) assert.match(m, PROVIDER_UNAVAILABLE, m);
+  for (const m of ["HTTP 400: bad request", "acceptance gate failed", "edit failed: text not found"]) assert.doesNotMatch(m, PROVIDER_UNAVAILABLE, m);
+  assert.equal(infrastructureFailure(false, "FAILED", ["HTTP 503"]), true);
+  assert.equal(infrastructureFailure(true, "FAILED", ["HTTP 503"]), false, "a run that passed despite a transient error counts as a pass");
+  assert.equal(infrastructureFailure(false, "COMPLETED", ["HTTP 503"]), false, "a completed run that fails the hidden suite is a real false claim");
+  assert.equal(infrastructureFailure(false, "FAILED", []), false);
+  const infra = (o) => run({ ...o, completed: false, claimedSuccess: false, details: { trial: 0, infrastructureFailure: "HTTP 503" } });
+  const rs = [run({ scenario: "a" }), run({ scenario: "b", completed: false, claimedSuccess: false }), infra({ scenario: "c" })];
+  const s = summarize(rs);
+  assert.deepEqual([s.runs, s.passed, s.completionRate, s.infrastructureFailures], [2, 1, 0.5, 1]);
+  const none = summarize([infra({ scenario: "a" })]);
+  assert.deepEqual([none.runs, none.completionRate, none.infrastructureFailures], [0, null, 1]);
+  const pc = pairedComparison([infra({ mode: "agent", scenario: "a" }), run({ mode: "harness", scenario: "a" })], "agent", "harness");
+  assert.equal(pc, null, "a pair with an infrastructure failure is not compared");
+  const an = analyseBatch({ id: "b", provider: "gemini", model: "m", modes: ["harness"] }, [infra({ scenario: "a" }), run({ scenario: "a", details: { trial: 1 } })], [{ id: "a", title: "A" }]);
+  assert.ok(an.warnings.some((w) => /provider was unavailable/.test(w)));
+});

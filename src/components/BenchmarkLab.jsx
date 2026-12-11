@@ -184,7 +184,7 @@ export default function BenchmarkLab() {
                   <div className="kpi-label">{m.label}</div>
                   <div className="kpi-value">{percent(s.completionRate)}</div>
                   <div className="kpi-hint">{s.passed}/{s.runs} passed · 95% CI {ci(s.completionCI95)}</div>
-                  <div className="kpi-hint">{s.falseClaims} false claim{s.falseClaims === 1 ? "" : "s"}</div>
+                  <div className="kpi-hint">{s.falseClaims} false claim{s.falseClaims === 1 ? "" : "s"}{s.infrastructureFailures ? ` · ${s.infrastructureFailures} excluded (provider unavailable)` : ""}</div>
                 </div>
               );
             })}
@@ -246,6 +246,7 @@ export default function BenchmarkLab() {
                     ["Latency (mean ± sd)", (s) => `${formatDuration(s.latencyMs.mean)}${s.latencyMs.stddev == null ? "" : ` ± ${formatDuration(s.latencyMs.stddev)}`}`],
                     ["Tokens (mean ± sd)", (s) => `${formatNumber(s.tokens.mean)}${sd(s.tokens)}`],
                     ["Measured cost", (s) => (s.totalCostUsd == null ? "n/a" : `$${s.totalCostUsd.toFixed(4)}`)],
+                    ["Excluded: provider unavailable", (s) => s.infrastructureFailures],
                   ].map(([name, f]) => (
                     <tr key={name}><td>{name}</td>{modeList.map((m) => <td key={m.id} className="mono">{f(an.perMode[m.id])}</td>)}</tr>
                   ))}
@@ -295,7 +296,7 @@ export default function BenchmarkLab() {
                       <td>{scenarioTitle(r.scenario)}</td>
                       <td className="mono">{r.trial + 1}</td>
                       <td><span className="mode-dot" style={{ background: color(r.mode) }} /> {label(r.mode)}</td>
-                      <td><Badge tone={r.completed ? "tone-green" : "tone-red"}>{r.completed ? "pass" : "fail"}</Badge></td>
+                      <td>{r.infrastructureFailure ? <Badge tone="tone-amber" title={r.infrastructureFailure}>provider unavailable</Badge> : <Badge tone={r.completed ? "tone-green" : "tone-red"}>{r.completed ? "pass" : "fail"}</Badge>}</td>
                       <td>{r.claimedSuccess ? "yes" : "no"}{r.claimedSuccess && !r.completed ? <> <Badge tone="tone-amber">false claim</Badge></> : null}</td>
                       <td className="mono">{r.retries}</td>
                       <td className="mono">{r.unsafeBlocked}</td>

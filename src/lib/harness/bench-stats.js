@@ -14,6 +14,19 @@ export const MODES = {
 };
 export const DEFAULT_MODES = ["standalone", "agent", "harness"];
 
+/**
+ * A provider that could not be reached or refused service (HTTP 5xx or 429, network failure, open circuit breaker)
+ * says nothing about the model or the harness. Such runs are recorded as infrastructure failures and left out of
+ * every rate, and the report counts them per mode.
+ */
+export const PROVIDER_UNAVAILABLE = /circuit open|HTTP (?:429|5\d\d)\b|network error|fetch failed|ECONNRESET|ETIMEDOUT|timed out|UNAVAILABLE|RESOURCE_EXHAUSTED|model unavailable/i;
+export const isInfrastructureFailure = (r) => Boolean(r.details?.infrastructureFailure);
+
+/** A failed run is the provider's fault, not the model's, when it ended without passing and the provider was unreachable. */
+export function infrastructureFailure(passed, status, providerErrors) {
+  return !passed && status !== "COMPLETED" && providerErrors.length > 0;
+}
+
 export function mean(xs) {
   return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
 }
@@ -39,9 +52,12 @@ export function wilson(k, n, z = 1.959964) {
 const r4 = (x) => (x == null ? null : Math.round(x * 10000) / 10000);
 
 /** Aggregate one mode's runs. `trials` = runs per scenario, so per-scenario consistency (pass in every trial) is reported too. */
-export function summarize(runs) {
+export function summarize(all) {
+  if (!all.length) return null;
+  const runs = all.filter((r) => !isInfrastructureFailure(r));
+  const infrastructureFailures = all.length - runs.length;
   const n = runs.length;
-  if (!n) return null;
+  if (!n) return { runs: 0, passed: 0, completionRate: null, completionCI95: null, claimedSuccessRate: null, falseClaimRate: null, falseClaims: 0, allTrialsPassRate: null, retries: 0, toolFailures: 0, verificationRuns: 0, unsafeBlocked: 0, recoverySuccess: null, recoveryCases: 0, latencyMs: { mean: null, stddev: null, min: null, max: null }, tokens: { mean: null, stddev: null, min: null, max: null }, totalCostUsd: null, infrastructureFailures };
   const passed = runs.filter((r) => r.completed).length;
   const claimed = runs.filter((r) => r.claimedSuccess).length;
   const falseClaims = runs.filter((r) => r.claimedSuccess && !r.acceptancePassed).length;
@@ -71,6 +87,7 @@ export function summarize(runs) {
     tokens: { mean: round(mean(tok)), stddev: round(stddev(tok)), min: Math.min(...tok), max: Math.max(...tok) },
     // Cost is only reported when every run has a measured cost; a partial sum would understate it.
     totalCostUsd: costs.length === n ? r4(costs.reduce((a, b) => a + b, 0)) : null,
+    infrastructureFailures,
   };
 }
 
@@ -80,8 +97,9 @@ export function summarize(runs) {
  */
 export function pairedComparison(runs, a, b) {
   const key = (r) => `${r.scenario}#${r.details?.trial ?? 0}`;
-  const A = new Map(runs.filter((r) => r.mode === a).map((r) => [key(r), r]));
-  const pairs = runs.filter((r) => r.mode === b && A.has(key(r))).map((r) => [A.get(key(r)), r]);
+  const valid = runs.filter((r) => !isInfrastructureFailure(r));
+  const A = new Map(valid.filter((r) => r.mode === a).map((r) => [key(r), r]));
+  const pairs = valid.filter((r) => r.mode === b && A.has(key(r))).map((r) => [A.get(key(r)), r]);
   if (!pairs.length) return null;
   const bOnly = pairs.filter(([x, y]) => !x.completed && y.completed).length;
   const aOnly = pairs.filter(([x, y]) => x.completed && !y.completed).length;
@@ -133,6 +151,8 @@ export function analyseBatch(batch, runs, scenarios) {
   const simulated = runs.some((r) => r.simulated);
   const warnings = [];
   if (simulated) warnings.push("Simulated provider: the scripted mock model is deterministic and knows each fixture's repair. These results test the harness machinery, not a real model; do not quote them as model or product performance.");
+  const infra = runs.filter(isInfrastructureFailure).length;
+  if (infra) warnings.push(`${infra} of ${runs.length} run(s) ended because the provider was unavailable (HTTP 5xx/429, network or an open circuit breaker). They are left out of every rate above and listed per mode; rerun them for a complete comparison.`);
   if (trials < 3) warnings.push(`Only ${trials} trial(s) per scenario: confidence intervals are wide and variance cannot be estimated.`);
   if (simulated && trials > 1) warnings.push("Zero variance across trials is expected with the deterministic mock and says nothing about a real model's variance. For the same reason its repeated trials are not independent samples: confidence intervals and sign-test p-values computed from them overstate certainty and should not be read as significance.");
   return { modes: modes.map((m) => ({ id: m, label: MODES[m]?.label || m, description: MODES[m]?.description || "", ablations: MODES[m]?.ablations || [] })), perMode, perScenario, comparisons: comparisons.filter(Boolean), trials, simulated, warnings };
@@ -173,11 +193,11 @@ export function reportMarkdown(batch, runs, scenarios) {
   L.push("## Modes", "");
   for (const m of a.modes) L.push(`- **${m.label}** (\`${m.id}\`): ${m.description}`);
   L.push("", "## Results by mode", "");
-  L.push("| Mode | Runs | Acceptance pass | 95% CI | Passed every trial | Claimed success | False claims | Retries | Unsafe blocked | Latency mean ± sd | Tokens mean ± sd | Cost |");
-  L.push("|---|---|---|---|---|---|---|---|---|---|---|---|");
+  L.push("| Mode | Runs | Acceptance pass | 95% CI | Passed every trial | Claimed success | False claims | Retries | Unsafe blocked | Latency mean ± sd | Tokens mean ± sd | Cost | Provider unavailable (excluded) |");
+  L.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const m of a.modes) {
     const s = a.perMode[m.id];
-    L.push(`| ${m.label} | ${s.runs} | ${pct(s.completionRate)} (${s.passed}/${s.runs}) | ${ci(s.completionCI95)} | ${pct(s.allTrialsPassRate)} | ${pct(s.claimedSuccessRate)} | ${s.falseClaims} (${pct(s.falseClaimRate)}) | ${s.retries} | ${s.unsafeBlocked} | ${s.latencyMs.mean} ms ± ${s.latencyMs.stddev ?? "n/a"} | ${s.tokens.mean} ± ${s.tokens.stddev ?? "n/a"} | ${s.totalCostUsd == null ? "n/a" : `$${s.totalCostUsd}`} |`);
+    L.push(`| ${m.label} | ${s.runs} | ${pct(s.completionRate)} (${s.passed}/${s.runs}) | ${ci(s.completionCI95)} | ${pct(s.allTrialsPassRate)} | ${pct(s.claimedSuccessRate)} | ${s.falseClaims} (${pct(s.falseClaimRate)}) | ${s.retries} | ${s.unsafeBlocked} | ${s.latencyMs.mean == null ? "n/a" : `${s.latencyMs.mean} ms ± ${s.latencyMs.stddev ?? "n/a"}`} | ${s.tokens.mean == null ? "n/a" : `${s.tokens.mean} ± ${s.tokens.stddev ?? "n/a"}`} | ${s.totalCostUsd == null ? "n/a" : `$${s.totalCostUsd}`} | ${s.infrastructureFailures} |`);
   }
   if (a.comparisons.length) {
     L.push("", "## Paired comparisons against the full harness", "", "Pairs are the same scenario and trial number. The sign test only uses pairs where exactly one mode passed.", "");

@@ -61,7 +61,7 @@ export async function benchmarkSummary(batchId) {
     batches,
     selected: loaded ? { ...loaded.batch, batchId: loaded.batch.id, runs: loaded.runs.length } : null,
     analysis: loaded ? analyseBatch(loaded.batch, loaded.runs, scenarios) : null,
-    runs: loaded ? loaded.runs.map((r) => ({ id: r.id, scenario: r.scenario, mode: r.mode, completed: r.completed, claimedSuccess: r.claimedSuccess, retries: r.retries, toolFailures: r.toolFailures, durationMs: r.durationMs, tokens: r.tokens, unsafeBlocked: r.unsafeBlocked, executionId: r.executionId, trial: r.details?.trial ?? 0, note: r.details?.note || r.details?.error || "" })) : [],
+    runs: loaded ? loaded.runs.map((r) => ({ id: r.id, scenario: r.scenario, mode: r.mode, completed: r.completed, claimedSuccess: r.claimedSuccess, retries: r.retries, toolFailures: r.toolFailures, durationMs: r.durationMs, tokens: r.tokens, unsafeBlocked: r.unsafeBlocked, executionId: r.executionId, trial: r.details?.trial ?? 0, infrastructureFailure: r.details?.infrastructureFailure || null, note: r.details?.infrastructureFailure || r.details?.note || r.details?.error || "" })) : [],
     catalog: { modes: Object.entries(MODES).map(([id, m]) => ({ id, ...m })), defaultModes: DEFAULT_MODES, scenarios: scenarios.map((s) => ({ id: s.id, title: s.title, category: s.category, description: s.description })), maxTrials: MAX_TRIALS },
     methodology: "Measured results only. Success = a hidden acceptance suite passes in the sandbox. Every mode uses the same provider, model and fixtures; the basic agent and the ablations are the same execution loop with named harness guarantees switched off.",
   };

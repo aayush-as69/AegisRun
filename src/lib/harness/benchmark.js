@@ -10,12 +10,13 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { benchmarkRuns, benchmarkBatches, executions, toolCalls, verifications, events } from "../../db/schema.js";
 import { SCENARIOS, materialize } from "./fixtures.js";
-import { getAdapter, defaultModelFor, listProviders } from "./adapters/index.js";
+import { defaultModelFor, listProviders } from "./adapters/index.js";
+import { buildModelClient } from "./adapters/resilience.js";
 import { runSandboxed, ensurePythonDeps, resolveInWorkspace, detectBackend } from "./sandbox.js";
 import { createExecution, driveExecution } from "./orchestrator.js";
 import { estimateTokens, newId, log } from "./util.js";
 import { aegisState } from "./events.js";
-import { MODES, DEFAULT_MODES } from "./bench-stats.js";
+import { MODES, DEFAULT_MODES, PROVIDER_UNAVAILABLE, infrastructureFailure } from "./bench-stats.js";
 
 export const MAX_TRIALS = 10;
 
@@ -62,7 +63,9 @@ function cost(provider, usage) {
 async function runStandalone(scenario, provider, model, batchId, trial) {
   const id = newId("bench");
   const dir = materialize(id, `bench-${scenario.id}`);
-  const adapter = getAdapter(provider, { model, quirks: scenario.quirks });
+  // Same resilient client as the loop modes (retries, Retry-After, circuit breaker), so a transient provider error
+  // (e.g. HTTP 503 "high demand") is retried here too instead of being scored as the model failing the task.
+  const adapter = buildModelClient({ provider, model }, { adapterOptions: { quirks: scenario.quirks } });
   const { visible, promptTokens, truncated } = visiblePrompt(scenario);
   const t0 = Date.now();
   let usage = { input: promptTokens, output: 0 };
@@ -101,7 +104,7 @@ async function runStandalone(scenario, provider, model, batchId, trial) {
   const row = {
     id: newId("brun"), batchId, scenario: scenario.id, mode: "standalone", provider, model, simulated: provider === "mock", completed: acc.passed, acceptancePassed: acc.passed, claimedSuccess: claimed,
     retries: 0, toolFailures, verificationRuns: 0, unsafeBlocked: 0, recovered: false, durationMs, tokens: (usage.input || 0) + (usage.output || 0), costUsd: cost(provider, usage), executionId: null,
-    details: { trial, appliedEdits: applied, promptTruncated: truncated, visibleFiles: Object.keys(visible).length, totalFiles: Object.keys(scenario.files).length, acceptanceCommand: acc.command, acceptanceExitCode: acc.exitCode, acceptanceOutput: acc.output, note },
+    details: { trial, ...(!acc.passed && PROVIDER_UNAVAILABLE.test(note) ? { infrastructureFailure: note.replace(/\s+/g, " ").slice(0, 200) } : {}), appliedEdits: applied, promptTruncated: truncated, visibleFiles: Object.keys(visible).length, totalFiles: Object.keys(scenario.files).length, acceptanceCommand: acc.command, acceptanceExitCode: acc.exitCode, acceptanceOutput: acc.output, note },
   };
   await db.insert(benchmarkRuns).values(row);
   return row;
@@ -118,7 +121,9 @@ async function runLoop(scenario, provider, model, batchId, trial, mode) {
   const ex = (await db.select().from(executions).where(eq(executions.id, id)).limit(1))[0];
   const calls = await db.select().from(toolCalls).where(eq(toolCalls.executionId, id));
   const vers = await db.select().from(verifications).where(eq(verifications.executionId, id));
-  const evTypes = (await db.select({ type: events.type }).from(events).where(eq(events.executionId, id))).map((e) => e.type);
+  const evRows = await db.select({ type: events.type, payload: events.payload }).from(events).where(eq(events.executionId, id));
+  const evTypes = evRows.map((e) => e.type);
+  const providerErrors = evRows.filter((e) => e.type === "model.error" && PROVIDER_UNAVAILABLE.test(String(e.payload?.error || ""))).map((e) => String(e.payload.error));
   const compactions = evTypes.filter((t) => t === "context.compacted").length;
   // What a user would be told: the harness's verdict, or (without harness verification) the agent finishing its steps.
   const claimed = ex.status === "COMPLETED" || (ablations.includes("verification") && evTypes.includes("agent.claimed_done"));
@@ -128,7 +133,7 @@ async function runLoop(scenario, provider, model, batchId, trial, mode) {
     id: newId("brun"), batchId, scenario: scenario.id, mode, provider, model, simulated: provider === "mock", completed: acc.passed, acceptancePassed: acc.passed, claimedSuccess: claimed,
     retries: ex.retryCount, toolFailures: calls.filter((c) => c.status !== "ok" && !c.meta?.observation).length, verificationRuns: vers.length, unsafeBlocked: calls.filter((c) => c.status === "blocked" && c.errorClass === "permission_denied").length,
     recovered: ex.retryCount > 0 && acc.passed, durationMs, tokens: ex.tokensIn + ex.tokensOut, costUsd: cost(provider, { input: ex.tokensIn, output: ex.tokensOut }), executionId: id,
-    details: { trial, ablations, status: ex.status, compactions, invalidCalls: calls.filter((c) => c.decision === "invalid").length, toolCalls: calls.length, acceptanceCommand: acc.command, acceptanceExitCode: acc.exitCode, acceptanceOutput: acc.output, error: ex.error },
+    details: { trial, ablations, status: ex.status, ...(infrastructureFailure(acc.passed, ex.status, providerErrors) ? { infrastructureFailure: providerErrors[0].replace(/\s+/g, " ").slice(0, 200), providerErrors: providerErrors.length } : {}), compactions, invalidCalls: calls.filter((c) => c.decision === "invalid").length, toolCalls: calls.length, acceptanceCommand: acc.command, acceptanceExitCode: acc.exitCode, acceptanceOutput: acc.output, error: ex.error },
   };
   await db.insert(benchmarkRuns).values(row);
   return row;
