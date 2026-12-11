@@ -17,6 +17,7 @@ import { TERMINAL, ACTIVE, assertTransition, normalizeState } from "./state-mach
 import { detectBackend, sandboxUnavailableError, runSandboxed } from "./sandbox.js";
 import { createVault, vaultDirFor, readOnlyMountsFor } from "./protected.js";
 import { acceptanceGate } from "./acceptance.js";
+import { contextProfile } from "./context-inspect.js";
 import * as queue from "./queue.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -329,6 +330,8 @@ async function bumpWaiting(run, d) {
 // ------------------------------------------------------------------ model calls (traced)
 async function callModel(run, method, ctx, extra) {
   const started = Date.now();
+  // Measured before the call, on what the adapter will actually send (see context-inspect.js).
+  const context = contextProfile(method === "generateAction" ? { ...ctx, tool: extra } : ctx, { budget: run.cw?.budget ?? null, compactions: run.cw?.compactions?.length ?? 0 });
   try {
     const out = method === "generateAction" ? await run.adapter.generateAction(ctx, extra) : await run.adapter[method](ctx);
     const usage = out.usage || { input: estimateTokens(ctx), output: estimateTokens(out.data), estimated: true };
@@ -350,13 +353,13 @@ async function callModel(run, method, ctx, extra) {
     const m = out.meta || {};
     await emit(run.id, "model.call", {
       method, role: m.role || null, provider: m.provider || run.ex.provider, model: m.model || run.ex.model, attempts: m.attempts || 1, fallbackFrom: m.fallbackFrom || null,
-      costUsd: typeof cost === "number" ? cost : null, latencyMs: Date.now() - started, usage, simulated: Boolean(run.adapter.simulated), summary: summarizeModelOutput(method, out.data),
+      costUsd: typeof cost === "number" ? cost : null, latencyMs: Date.now() - started, usage, simulated: Boolean(run.adapter.simulated), summary: summarizeModelOutput(method, out.data), context,
     });
     return out.data;
   } catch (e) {
     if (e instanceof BudgetExceeded) throw e;
     const errorClass = e.kind ? "provider_failure" : "planning_failure";
-    await emit(run.id, "model.error", { method, provider: run.ex.provider, errorClass, kind: e.kind || null, attempts: e.attempts || 1, error: e.message });
+    await emit(run.id, "model.error", { method, provider: run.ex.provider, errorClass, kind: e.kind || null, attempts: e.attempts || 1, error: e.message, context });
     const err = new Error(`model call ${method} failed: ${e.message}`);
     err.errorClass = errorClass;
     throw err;
@@ -932,8 +935,12 @@ async function runAction(run, step, call, attempt, runNo) {
   }
   await db.insert(toolCalls).values({
     ...base, risk: policy.risk, decision, status: res.ok ? "ok" : "failed", errorClass: res.ok ? null : res.errorClass || "tool_failure", exitCode: res.exitCode ?? null, durationMs: res.durationMs ?? null, sandbox: res.sandbox || null,
-    result: { output: res.output, data: res.data, meta: res.meta, files: res.files, exitCode: res.exitCode },
+    result: { output: res.output, data: res.data, meta: res.meta, files: res.files, exitCode: res.exitCode, ...(res.injection ? { injection: res.injection } : {}) },
   });
+  // Untrusted content (web pages, MCP results) that contained instruction-like text: it was neutralised before the
+  // model saw it, and the detection is recorded as a security event so it is visible outside this execution.
+  const injected = res.injection || (res.data?.injectionDetected ? res.data.injectionMatches || ["pattern"] : null);
+  if (injected) await emit(id, "security.injection_detected", { callId, tool: call.tool, step: step.idx, patterns: injected, source: res.data?.url || (manifest?.source === "mcp" ? call.tool : null), handling: "neutralised and passed to the model as untrusted data", severity: "medium" });
   cw.record({ id: callId, step: step.idx, run: runNo, tool: call.tool, args: call.args, meta: call.meta, ok: res.ok, errorClass: res.errorClass, output: res.output, data: res.data });
   if (!res.ok) cw.errors.push({ step: step.idx, tool: call.tool, errorClass: res.errorClass, error: truncate(res.output, 160) });
   else cw.errors = cw.errors.filter((e) => e.tool !== call.tool);

@@ -21,6 +21,16 @@ function parseJson(text) {
   return JSON.parse(t.slice(a, b + 1));
 }
 
+/**
+ * Exactly what a real provider receives as INPUT: the context with the full action ledger replaced by its last 40
+ * entries (ids, tools and outcomes only). The Context Inspector measures this same object, so what it shows is what
+ * was sent.
+ */
+export function wirePayload(payload) {
+  const { allActions, ...rest } = payload || {};
+  return allActions ? { ...rest, ledger: allActions.slice(-40).map((a) => ({ id: a.id, step: a.step, tool: a.tool, ok: a.ok, meta: a.meta })) } : rest;
+}
+
 /** Base class for real LLM providers: subclasses only implement complete(system, user). */
 export class LLMJsonAdapter {
   constructor(options = {}) {
@@ -28,8 +38,7 @@ export class LLMJsonAdapter {
     this.simulated = false;
   }
   async ask(instruction, payload) {
-    const { allActions, ...rest } = payload || {};
-    const compact = allActions ? { ...rest, ledger: allActions.slice(-40).map((a) => ({ id: a.id, step: a.step, tool: a.tool, ok: a.ok, meta: a.meta })) } : rest;
+    const compact = wirePayload(payload);
     const user = `${instruction}\n\nINPUT:\n${JSON.stringify(compact)}`;
     const started = Date.now();
     const { text, usage, model } = await this.complete(SYSTEM_PROMPT, user);
