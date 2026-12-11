@@ -114,10 +114,16 @@ export class ProviderTarget {
         return { ...out, meta: { ...(out.meta || {}), provider: this.provider, model: out.meta?.model || this.model, role, attempts: attempt, costUsd: costOf(this.provider, out.usage) } };
       } catch (e) {
         const retryable = Boolean(e.retryable);
-        const opened = this.breaker.failure();
+        // A rate limit means "slow down", not "this provider is broken": while retries remain, wait as asked
+        // (Retry-After) without counting towards the circuit breaker. Only a rate limit that outlasts every retry counts.
+        // A wait longer than we are willing to sleep (e.g. a daily quota that resets in hours) is not worth retrying.
+        const tooLong = e.retryAfterMs != null && e.retryAfterMs > this.maxDelayMs;
+        if (tooLong) e.message = `${e.message} (provider asks to wait ${Math.round(e.retryAfterMs / 1000)} s, longer than AEGIS_PROVIDER_MAX_DELAY_MS=${this.maxDelayMs}; not retrying)`;
+        const throttled = e.kind === "rate_limit" && retryable && !tooLong && attempt <= this.retries;
+        const opened = throttled ? false : this.breaker.failure();
         this.onEvent("provider.failed", { provider: this.provider, model: this.model, role, method, attempt, kind: e.kind || "error", status: e.status ?? null, error: String(e.message).slice(0, 300), retryable });
         if (opened) this.onEvent("provider.circuit_open", { provider: this.provider, model: this.model, cooldownMs: this.breaker.cooldownMs });
-        if (!retryable || attempt > this.retries || !this.breaker.allow()) {
+        if (!retryable || tooLong || attempt > this.retries || (!throttled && !this.breaker.allow())) {
           e.attempts = attempt;
           throw e;
         }
@@ -194,7 +200,14 @@ export function normaliseModelConfig(cfg) {
  */
 export function buildModelClient(modelCfg, { adapterOptions = {}, onEvent = () => {}, retries, baseDelayMs, sleep } = {}) {
   const cfg = normaliseModelConfig(modelCfg);
-  const mk = (t) => new ProviderTarget({ ...t, adapterOptions, retries, baseDelayMs, sleep, onEvent });
+  // Rate-limited tiers (e.g. a few thousand tokens per minute) need more and longer waits than the defaults;
+  // AEGIS_PROVIDER_RETRIES (0-10) and AEGIS_PROVIDER_MAX_DELAY_MS (1 s - 5 min) let operators say so.
+  const envInt = (k, lo, hi) => {
+    const n = Number(process.env[k]);
+    return Number.isInteger(n) && n >= lo && n <= hi ? n : undefined;
+  };
+  const tuned = { retries: retries ?? envInt("AEGIS_PROVIDER_RETRIES", 0, 10), maxDelayMs: envInt("AEGIS_PROVIDER_MAX_DELAY_MS", 1000, 300_000) };
+  const mk = (t) => new ProviderTarget({ ...t, adapterOptions, baseDelayMs, sleep, onEvent, ...Object.fromEntries(Object.entries(tuned).filter(([, v]) => v !== undefined)) });
   const chains = new Map();
   const chainFor = (role) => {
     const key = cfg.routing[role] ? role : "_default";

@@ -82,6 +82,25 @@ test("OpenRouter, Ollama and custom endpoints use the OpenAI wire format with th
   assert.equal(calls[2].url, "http://127.0.0.1:9999/v1/chat/completions");
 });
 
+test("a native tool call rejected by the server (Groq tool_use_failed) is recovered as the model's answer", async () => {
+  const failed = (gen) => ({ status: 400, body: { error: { message: "Tool choice is none, but model called a tool", type: "invalid_request_error", code: "tool_use_failed", failed_generation: gen } } });
+  reset([failed(JSON.stringify({ name: "read_file", arguments: { path: "pager.py" } }))]);
+  const a = getAdapter("custom", {});
+  const sel = await a.selectTool({ tools: [{ name: "read_file" }] });
+  assert.deepEqual([sel.data.tool, sel.data.done, sel.data.args], ["read_file", false, { path: "pager.py" }]);
+  reset([failed(JSON.stringify({ name: "edit_file", arguments: JSON.stringify({ path: "a.py", find: "x", replace: "y" }) }))]);
+  const act = await a.generateAction({}, "edit_file");
+  assert.deepEqual(act.data.args, { path: "a.py", find: "x", replace: "y" }, "string-encoded arguments are decoded");
+  // For anything other than choosing a tool or its arguments, a tool call is not an answer: retryable bad response.
+  reset([failed(JSON.stringify({ name: "list_dir", arguments: {} }))]);
+  await assert.rejects(a.generatePlan({}), (e) => e.kind === "bad_response" && e.retryable === true && /instead of the requested JSON/.test(e.message));
+  // Other 400s, or an unparseable generation, stay errors.
+  reset([failed("not json")]);
+  await assert.rejects(a.selectTool({}), /HTTP 400/);
+  reset([{ status: 400, body: { error: { message: "bad request" } } }]);
+  await assert.rejects(a.selectTool({}), /HTTP 400/);
+});
+
 test("errors are classified: auth is not retried; malformed output is", async () => {
   reset([{ status: 401, body: { error: "bad key" } }]);
   await assert.rejects(() => getAdapter("openai").generatePlan({}), (e) => e.kind === "auth" && e.retryable === false);
@@ -102,6 +121,48 @@ test("retries honour Retry-After and recover; events are reported", async () => 
   assert.equal(delays[0], 2000, "Retry-After seconds respected");
   assert.equal(events.filter(([t]) => t === "provider.failed").length, 2);
   assert.equal(events.filter(([t]) => t === "provider.retry").length, 2);
+});
+
+test("rate limits wait as told and never trip the circuit breaker while retries remain", async () => {
+  const delays = [];
+  const events = [];
+  // Five 429s in a row (more than the breaker threshold of 3), then success: a throttled provider is not a broken one.
+  reset([...Array.from({ length: 5 }, () => ({ status: 429, headers: { "retry-after": "7" }, body: {} })), { body: openaiBody(PLAN) }]);
+  const c = buildModelClient({ provider: "openai", model: "gpt-test" }, { onEvent: (t, p) => events.push([t, p]), retries: 6, baseDelayMs: 10, sleep: async (ms) => delays.push(ms) });
+  const out = await c.generatePlan({});
+  assert.deepEqual(out.data, PLAN);
+  assert.equal(out.meta.attempts, 6);
+  assert.deepEqual(delays, [7000, 7000, 7000, 7000, 7000], "each wait is the provider's Retry-After");
+  assert.equal(events.filter(([t]) => t === "provider.circuit_open").length, 0);
+
+  // A rate limit that outlasts every retry does count, and the call fails rather than hanging.
+  reset(Array.from({ length: 3 }, () => ({ status: 429, headers: { "retry-after": "1" }, body: {} })));
+  const c2 = buildModelClient({ provider: "openai", model: "gpt-test" }, { retries: 2, baseDelayMs: 10, sleep: noSleep });
+  await assert.rejects(c2.generatePlan({}), /429/);
+});
+
+test("a wait longer than the maximum delay (a daily quota) fails at once instead of retrying", async () => {
+  const delays = [];
+  reset([{ status: 429, headers: { "retry-after": "3600" }, body: { error: { message: "tokens per day (TPD)" } } }]);
+  const c = buildModelClient({ provider: "openai", model: "gpt-test" }, { retries: 8, baseDelayMs: 10, sleep: async (ms) => delays.push(ms) });
+  await assert.rejects(c.generatePlan({}), /provider asks to wait 3600 s, longer than AEGIS_PROVIDER_MAX_DELAY_MS=20000; not retrying/);
+  assert.deepEqual(delays, []);
+  assert.equal(calls.length, 1);
+});
+
+test("retry count and maximum wait can be raised for rate-limited tiers", async () => {
+  const delays = [];
+  process.env.AEGIS_PROVIDER_RETRIES = "4";
+  process.env.AEGIS_PROVIDER_MAX_DELAY_MS = "60000";
+  try {
+    reset([...Array.from({ length: 4 }, () => ({ status: 429, headers: { "retry-after": "45" }, body: {} })), { body: openaiBody(PLAN) }]);
+    const c = buildModelClient({ provider: "openai", model: "gpt-test" }, { baseDelayMs: 10, sleep: async (ms) => delays.push(ms) });
+    assert.equal((await c.generatePlan({})).meta.attempts, 5);
+    assert.deepEqual(delays, [45000, 45000, 45000, 45000], "a 45 s Retry-After is honoured, not cut to the 20 s default cap");
+  } finally {
+    delete process.env.AEGIS_PROVIDER_RETRIES;
+    delete process.env.AEGIS_PROVIDER_MAX_DELAY_MS;
+  }
 });
 
 test("explicit fallback takes over and is visible; the primary is not silently replaced by mock", async () => {

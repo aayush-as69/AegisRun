@@ -47,11 +47,13 @@ export class LLMJsonAdapter {
     this.options = options;
     this.simulated = false;
   }
-  async ask(instruction, payload) {
+  async ask(instruction, payload, { acceptsToolCall = false } = {}) {
     const compact = wirePayload(payload);
     const user = `${instruction}\n\nINPUT:\n${JSON.stringify(compact)}`;
     const started = Date.now();
-    const { text, usage, model } = await this.complete(SYSTEM_PROMPT, user);
+    const { text, usage, model, recoveredNativeToolCall } = await this.complete(SYSTEM_PROMPT, user);
+    // A recovered native tool call answers "which tool, with what arguments" and nothing else (a plan, a diagnosis).
+    if (recoveredNativeToolCall && !acceptsToolCall) throw new ProviderError("the model answered with a tool call instead of the requested JSON", { kind: "bad_response", retryable: true });
     let data;
     try {
       data = parseJson(text);
@@ -64,10 +66,10 @@ export class LLMJsonAdapter {
     return this.ask('Produce an execution plan as {"steps":[{"title":string,"kind":one of inspect|baseline|cleanup|fix|verify|research_crustdata|research_olostep|report,"description":string,"dependsOn":[stepIndex]}]}. Max 12 steps. Use research_* kinds only if classification.needsCrustdata / needsOlostep. Never plan to edit tests.', ctx);
   }
   selectTool(ctx) {
-    return this.ask('Choose the next tool for the current step as {"done":boolean,"tool":string,"rationale":string,"summary":string}. Set done=true when the step objective is met. Use only tools from "tools".', ctx);
+    return this.ask('Choose the next tool for the current step as {"done":boolean,"tool":string,"rationale":string,"summary":string}. Follow step.contract: it says what this step is for and what it must not do. Set done=true as soon as the step objective is met. Use only tools from "tools".', ctx, { acceptsToolCall: true });
   }
   generateAction(ctx, tool) {
-    return this.ask(`Produce arguments for tool "${tool}" as {"args":object,"rationale":string}. Arguments must satisfy that tool's inputSchema exactly.`, { ...ctx, tool });
+    return this.ask(`Produce arguments for tool "${tool}" as {"args":object,"rationale":string}. Arguments must satisfy that tool's inputSchema exactly.`, { ...ctx, tool }, { acceptsToolCall: true });
   }
   diagnoseFailure(ctx) {
     return this.ask('Diagnose the failure as {"classification":string,"rootCause":string,"affectedFiles":[string],"summary":string}.', ctx);
@@ -84,8 +86,9 @@ export class LLMJsonAdapter {
 }
 
 export class ProviderError extends Error {
-  constructor(message, { status = null, retryable = false, retryAfterMs = null, kind = "provider_error" } = {}) {
+  constructor(message, { status = null, retryable = false, retryAfterMs = null, kind = "provider_error", body = null } = {}) {
     super(message);
+    this.body = body; // full error body (capped), for provider-specific recovery; never shown to the model
     this.status = status;
     this.retryable = retryable;
     this.retryAfterMs = retryAfterMs;
@@ -107,12 +110,31 @@ export async function postJson(url, headers, body, { timeoutMs = 90000 } = {}) {
     const ra = res.headers.get("retry-after");
     const retryAfterMs = ra ? (Number.isFinite(Number(ra)) ? Number(ra) * 1000 : Math.max(0, Date.parse(ra) - Date.now())) : null;
     const kind = res.status === 401 || res.status === 403 ? "auth" : res.status === 429 ? "rate_limit" : res.status >= 500 ? "server" : "bad_request";
-    throw new ProviderError(`HTTP ${res.status}: ${text.slice(0, 200)}`, { status: res.status, retryable: kind === "rate_limit" || kind === "server", retryAfterMs, kind });
+    throw new ProviderError(`HTTP ${res.status}: ${text.slice(0, 200)}`, { status: res.status, retryable: kind === "rate_limit" || kind === "server", retryAfterMs, kind, body: text.slice(0, 32_768) });
   }
   try {
     return JSON.parse(text);
   } catch {
     throw new ProviderError("provider returned a non-JSON body", { kind: "bad_response", retryable: true });
+  }
+}
+
+/**
+ * Some models (e.g. gpt-oss on Groq) occasionally answer in their native tool-call format even though no tools were
+ * passed; the server then rejects the reply with HTTP 400 `tool_use_failed` and returns the model's output as
+ * `failed_generation`. That output is the model's real answer: turn {name, arguments} into the JSON shape the harness
+ * asked for ({tool, args}). Anything else is left as the error it was. The harness still validates the result.
+ */
+export function nativeToolCallFrom(e) {
+  if (!(e instanceof ProviderError) || e.status !== 400 || !e.body || !e.body.includes("tool_use_failed")) return null;
+  try {
+    const gen = JSON.parse(e.body)?.error?.failed_generation;
+    const call = typeof gen === "string" ? JSON.parse(gen) : gen;
+    if (!call || typeof call.name !== "string") return null;
+    const args = typeof call.arguments === "string" ? JSON.parse(call.arguments) : call.arguments || {};
+    return { done: false, tool: call.name, args, rationale: "(the model replied with a native tool call; converted by the adapter)" };
+  } catch {
+    return null;
   }
 }
 
@@ -130,11 +152,18 @@ export class OpenAICompatibleAdapter extends LLMJsonAdapter {
   async complete(system, user) {
     const key = this.keyEnv ? process.env[this.keyEnv] : null;
     if (this.keyEnv && !key) throw new ProviderError(`${this.keyEnv} is not configured`, { kind: "not_configured" });
-    const j = await postJson(
-      `${this.base}/chat/completions`,
-      { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...this.extraHeaders },
-      { model: this.model, temperature: 0, ...(this.jsonMode ? { response_format: { type: "json_object" } } : {}), messages: [{ role: "system", content: system }, { role: "user", content: user }] },
-    );
+    let j;
+    try {
+      j = await postJson(
+        `${this.base}/chat/completions`,
+        { ...(key ? { Authorization: `Bearer ${key}` } : {}), ...this.extraHeaders },
+        { model: this.model, temperature: 0, ...(this.jsonMode ? { response_format: { type: "json_object" } } : {}), messages: [{ role: "system", content: system }, { role: "user", content: user }] },
+      );
+    } catch (e) {
+      const recovered = nativeToolCallFrom(e);
+      if (!recovered) throw e;
+      return { text: JSON.stringify(recovered), usage: null, model: this.model, recoveredNativeToolCall: true };
+    }
     const text = j.choices?.[0]?.message?.content;
     if (typeof text !== "string") throw new ProviderError("response has no choices[0].message.content", { kind: "bad_response", retryable: true });
     return { text, usage: j.usage ? { input: j.usage.prompt_tokens, output: j.usage.completion_tokens } : null, model: j.model || this.model };
