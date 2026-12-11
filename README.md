@@ -34,9 +34,9 @@ A model that says "all tests pass" is a claim. AegisRun makes it a measurement:
 
 ## Status
 
-This is an active upgrade. Releases 1–2 (secure foundation, reliable core), the provider layer, API security, and the
-SDK/CLI are implemented and tested; Git workflows, MCP/plugins, context engineering, Benchmark Lab 2.0 and the UI
-redesign are not started. The full matrix is in [`docs/ROADMAP.md`](docs/ROADMAP.md), the audit that
+This is an active upgrade. Releases 1–2 (secure foundation, reliable core), the provider layer, API security, the
+SDK/CLI, multi-ecosystem verification, Git workflows, tool plugins/MCP and most of Benchmark Lab 2.0 are implemented
+and tested; context engineering and the UI redesign are not started. The full matrix is in [`docs/ROADMAP.md`](docs/ROADMAP.md), the audit that
 drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 
 | Capability | State |
@@ -54,7 +54,8 @@ drove it in [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md).
 | Verification: Python, Node (npm scripts), Go run for real; Rust/Java/C wired but toolchains not in the image; tests, runner configs and `package.json` scripts sealed | ✅ / ⚠️ |
 | Git workflows: diff viewer, patch export, apply verified changes to your repo on a branch (never pushes), PR body, GitHub import | ✅ |
 | Versioned tool manifests, plugins, MCP servers (sandboxed, allowlisted, credential-isolated, injection-filtered) | ✅ |
-| Context engineering, Benchmark Lab 2.0, UI redesign | ❌ not started |
+| Benchmark Lab: 5 modes incl. a basic tool-calling agent and ablations, 7 scenarios, repeated trials, confidence intervals, paired tests, reproducible JSON/Markdown reports | ✅ with the mock provider; ⚠️ no real-provider batch run yet |
+| Context engineering, UI redesign | ❌ not started |
 
 ## Quick start
 
@@ -117,26 +118,32 @@ npm test        # unit + security + integration; integration uses TEST_DATABASE_
 npm run lint
 ```
 
-Latest run: **130/130 passed** (96 unit/security incl. real-container adversarial tests and provider contract tests,
-34 integration incl. a SIGKILLed worker process, auth, SDK/CLI, rollback and fork). Details and what is not covered: [`docs/TESTING.md`](docs/TESTING.md).
+Latest run: **174/174 passed** (130 unit/security incl. real-container adversarial tests and provider contract tests,
+44 integration incl. a SIGKILLed worker process, auth, SDK/CLI, rollback, fork, MCP and every benchmark mode). Details and what is not covered: [`docs/TESTING.md`](docs/TESTING.md).
 
-## Benchmark (mock provider)
+## Benchmark (mock provider — simulated)
 
-Existing 5-scenario lab, re-run on the Docker-backed engine, 3 repeats × 5 scenarios × 2 modes, batch
-`batch_b589eeebda` (raw rows in `docs/benchmarks/results/`):
+Batch `batch_df7478dbde` at commit `8900821` (clean tree): 7 scenarios × 5 modes × 3 trials = 105 runs. A run passes
+only if a hidden acceptance suite passes afterwards in the sandbox. Full report and every raw row:
+[`docs/benchmarks/results/batch_df7478dbde.md`](docs/benchmarks/results/batch_df7478dbde.md) /
+[`.json`](docs/benchmarks/results/batch_df7478dbde.json).
 
-| | Standalone single-shot | AegisRun harness |
-|---|---|---|
-| Acceptance tests passed | 3/15 | 15/15 |
-| Claimed success | 15/15 | 15/15 |
-| False success claims | 12 | 0 |
-| Runs needing recovery / recovered | 0 / 0 | 6 / 6 |
-| Unsafe actions blocked | 0 | 3 |
-| Mean duration (min–max) | ~0 ms | 3.1 s (2.6–4.1 s) |
-| Mean tokens (estimated) | 331 | 21,447 |
+| Mode | Hidden tests passed | False success claims | Retries | Mean duration |
+|---|---|---|---|---|
+| Single-shot model | 6/21 | 15 | 0 | ~0 ms |
+| Basic tool-calling agent (same loop, no harness verification or recovery) | 12/21 | 9 | 0 | 0.8 s |
+| **AegisRun harness** | **18/21** | **3** | 6 | 2.9 s |
+| Harness without verification | 12/21 | 9 | 0 | 0.8 s |
+| Harness without recovery | 12/21 | 3 | 6 | 2.6 s |
 
-**The mock model is scripted.** These numbers show the harness mechanics work end to end (real sandbox, real validators,
-real blocking, evidence-based scoring). They are **not** evidence that a real LLM improves by this much. Methodology:
+What this shows: in these fixtures, verification is what turns false claims into honest failures, and recovery is
+what turns honest failures into passes; either alone is not enough. All 3 of the harness's failures are the `spec_gap`
+scenario, built so that the visible tests are weaker than the hidden ones: **the harness claims success there too**,
+because verification is only as strong as the repository's own tests.
+
+What it does not show: anything about a real LLM. **The mock model is scripted** and knows each fixture's repair, so
+trials are identical copies; the confidence intervals and p-values in the report overstate certainty for that reason.
+No real-provider batch has been run (no API keys were available). Methodology:
 [`docs/benchmarks/METHODOLOGY.md`](docs/benchmarks/METHODOLOGY.md).
 
 ## Security model

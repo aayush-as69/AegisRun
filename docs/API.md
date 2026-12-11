@@ -48,8 +48,9 @@ benchmarks, memory, integrations) need a token scoped to `*`. Errors: `401` (mis
 | POST | `/api/executions/:id/cancel` | Alias of `control` with `cancel`. |
 | GET | `/api/memory?workspace=&query=` | Workspace memories, checkpoints, compaction history; `query` returns scored retrieval. |
 | POST / DELETE | `/api/memory` | Add a manual memory / delete one (`?id=`) or all (`?workspace=`). |
-| GET | `/api/benchmarks?batch=` | Measured benchmark results, per-scenario and overall. |
-| POST | `/api/benchmarks` | `{"provider":"mock","repeats":1,"scenarios":[...]}` starts a batch (202). Poll `GET` for progress. |
+| GET | `/api/benchmarks?batch=` | Batch list, the selected batch's analysis (per mode, per scenario, paired comparisons, warnings), every run, and the catalog of modes and scenarios. |
+| POST | `/api/benchmarks` | `{"provider":"mock","modes":["standalone","agent","harness"],"trials":3,"scenarios":[...]}` starts a batch (202). Modes: `standalone`, `agent`, `harness`, `harness-no-verification`, `harness-no-recovery`; trials 1–10. 400 on an unknown mode/scenario/provider, 409 while another batch runs. Poll `GET` for progress. |
+| GET | `/api/benchmarks/:batchId/report?format=json\|md` | Reproducible report as a download. JSON (`aegisrun-benchmark-report/1`) includes the environment and every raw run row; Markdown is computed from the same rows. |
 
 ## `POST /api/executions`
 

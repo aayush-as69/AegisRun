@@ -44,7 +44,9 @@ aegisrun run --task "Fix the failing tests" --workspace ./repo --provider openai
 | `patch <id> [--out f]` | binary-safe patch of the whole change |
 | `apply <id> [--branch name\|auto] [--commit] [--message m]` | apply a **COMPLETED** execution's change to the directory it was imported from; refuses on conflicts (a touched file changed in the source since import), unverified runs, or a dirty repo when branching; `--branch auto` creates `aegisrun/<id>`; commits use your repository's own git identity; **never pushes** |
 | `pr <id>` | pull-request title and body from recorded evidence (changed files, final verification round, gate verdict); open it yourself, e.g. `gh pr create --title … --body-file …` |
-| `benchmark --provider p [--repeats n]` | run the benchmark lab |
+| `bench run --provider p [--model m] [--modes a,b] [--trials n] [--scenarios a,b] [--out f]` | run a benchmark batch, then print (or write) its Markdown report; exit 1 if the batch did not complete |
+| `bench list [--json]` | recorded batches with status, modes and trials |
+| `bench report <batchId> [--format md\|json] [--out f]` | reproducible report; JSON includes every raw run row |
 
 ## Administration
 

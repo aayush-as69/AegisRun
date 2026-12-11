@@ -53,7 +53,7 @@ automated tests in this repository. "Partial" says exactly what exists. Nothing 
 | Item | Status |
 |---|---|
 | JavaScript SDK (local + remote transports) | **Done** |
-| CLI (init, run, plan, status, logs, inspect, pause, resume, cancel, approve, approvals, checkpoints, rollback, fork, verify, replay, export, benchmark, worker, migrate, token) | **Done** |
+| CLI (init, run, plan, status, logs, inspect, pause, resume, cancel, approve, approvals, checkpoints, rollback, fork, verify, replay, export, bench, worker, migrate, token) | **Done** |
 | `aegisrun.yaml` / JSON, strictly validated | **Done** |
 | Local repository import (CLI/SDK only) | **Done** |
 | GitHub import (public repos, CLI/SDK), patch export, changed-file tracking, apply to source with conflict detection, branch + commit as the user (never pushes), PR title/body from evidence, diff viewer (unified + side by side, file tree, verification chips) | **Done** |
@@ -69,7 +69,7 @@ automated tests in this repository. "Partial" says exactly what exists. Nothing 
 |---|---|
 | Hash-chained audit with tamper detection, JSON export | **Done** (pre-existing), now with unique `(execution, seq)` |
 | JSONL export, searchable traces, OpenTelemetry, external anchoring, replay | **Not started** |
-| Benchmark Lab 2.0 (12 categories, ablations, repeated trials with variance, real providers) | **Not started**; existing 5-scenario lab re-run on the new engine (raw evidence in `docs/benchmarks/results/`) |
+| Benchmark Lab 2.0 | **Partial.** Done: 5 modes (single-shot, basic tool-calling agent, full harness, two ablations) on one code path; 7 scenarios in 7 categories incl. a Node project and a deliberate spec-gap case the harness loses; up to 10 trials; Wilson CIs, pass^k, mean ± sd, paired sign tests; batch records with commit/fixture hash; JSON + Markdown reports with every raw row; CLI `bench`; tested end to end. Not done: real-provider batches (no keys), the other roadmap categories, ablations beyond verification/recovery, resumable batches |
 | Chaos engineering / Reliability Lab | **Partial** — worker crash, lease loss, duplicate delivery, fail-closed sandbox are tested; no fault-injection framework or UI |
 
 ## Release 6 — Product experience
@@ -103,7 +103,7 @@ no scripted walkthrough with a real model.
 
 ## Next steps, in priority order
 
-2. Benchmark Lab 2.0 with real providers, ablations and variance reporting.
+2. Run Benchmark Lab against at least one real provider and publish the report; add security-trap, dependency and flaky-test scenarios.
 3. UI rework (Command Center, Context Inspector, Security Center) and browser E2E tests.
 4. Context engineering and repository intelligence.
 5. HTTP/Playwright validators; Rust/Java/C toolchains in an extended sandbox image.

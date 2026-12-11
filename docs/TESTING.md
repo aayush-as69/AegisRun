@@ -20,16 +20,18 @@ Exit code is non-zero on any failure. `AEGIS_TEST_VERBOSE=0` hides failure detai
 
 Environment: Linux, Node 22.23, PostgreSQL 16, Docker 29.10 (runc), sandbox image assembled from the host's Python 3.13,
 Node 22 and Go 1.24 because Docker Hub was unreachable from the build host (the published `sandbox.Dockerfile` is what CI
-builds). The full run takes about 25 minutes, mostly real container and toolchain work.
+builds). The full run takes about 35 minutes, mostly real container and toolchain work.
+The Benchmark Lab page was checked in a real browser at desktop and phone width (no horizontal scroll) and its report
+download returned the Markdown report.
 The Tool registry page was checked in a real browser with two MCP servers registered (health check, allowlists, filters).
 
 The diff viewer was also checked in a real browser (Playwright) against a completed run: sign-in, Changes tab, file
 switching, unified and side-by-side views, verification chips, and the audit badge.
 
 ```
-== unit + security: 123/123 passed, 0 failed, 0 skipped
-== integration: 40/40 passed, 0 failed, 0 skipped
-TOTAL: 163/163 passed, 0 failed, 0 skipped
+== unit + security: 130/130 passed, 0 failed, 0 skipped
+== integration: 44/44 passed, 0 failed, 0 skipped
+TOTAL: 174/174 passed, 0 failed, 0 skipped
 ```
 
 A live check against `next start` also confirmed: 401 without a token, 403 for a viewer creating an execution, 400
@@ -63,10 +65,12 @@ Also run: `npm run lint` (0 problems), `next build` (succeeds), `npm audit --omi
 | `tool-registry` | complete manifests for all built-ins; validation (names, semver, unknown permissions, timeouts, external side effects, non-idempotent external below HIGH); built-ins cannot be replaced; registered tools go through policy and dispatch; MCP tools hidden and denied without opt-in; plugin loading (good, invalid, throwing); output schemas |
 | `mcp` | config validation; only referenced env vars resolved; sandbox spawn spec (no network, read-only, no secret on argv, no docker socket); discovery with pagination registers only allowlisted tools, reports withheld and missing, conservative defaults, per-tool overrides; **injected text in tool descriptions and schema descriptions withheld**; results wrapped and injection lines removed; server sees only declared env; timeouts; crash → restart → restart limit; health; **real sandboxed server in a container without network** |
 | `mcp-execution` (integration) | in a real execution: LOW-risk MCP tool runs, HIGH-risk needs approval, **second attempt of a non-idempotent external action requires reconciliation**, tools of a non-enabled server blocked, server-declared schema enforced, tool version/source/action hash recorded; without opt-in nothing is callable; unknown servers rejected at creation |
+| `bench-stats` | Wilson interval against reference values (incl. 0/n, n/n); sample standard deviation; exact sign test; false claims, pass^k and refusal of partial cost sums; pairing by scenario and trial, not run order; reports labelled simulated, only modes that ran, reproduce command |
+| `benchmark` (integration) | ablations refused for non-benchmark executions; batch validation; **5 modes × 2 scenarios × 2 trials on the real engine**: the harness recovers the regression, the basic agent and no-verification ablation make false claims there (and their executions are still never COMPLETED), no-recovery fails honestly, every mode fails `spec_gap` and the full harness claims success on it; report route requires auth and returns every raw row; Node scenario judged with `node --test` |
 | `orchestrator` (integration) | repo repair completes only via VERIFYING with gate evidence and valid chain, every transition has a reason; read-only task ends FAILED with no modification; fail-closed blocks before any tool runs; BUDGET_EXCEEDED; pause → PAUSED stays paused → resume → COMPLETED; **SIGKILL of a real worker process → another worker resumes from checkpoint → COMPLETED, same job, chain valid**; duplicate submissions; no implicit provider |
 
 ## Not covered (open)
 
 Browser end-to-end tests, live provider tests (no credentials; adapters are tested against recorded request/response
 shapes only), the web API routes through an HTTP test harness (the shared guard is tested directly, plus one manual
-live check), migration down-paths, benchmark reproducibility tests, chaos tests beyond worker crash and lease loss.
+live check), migration down-paths, benchmark runs against a real provider, chaos tests beyond worker crash and lease loss.
