@@ -64,7 +64,7 @@ if (dbOk && process.env.AEGIS_E2E !== "0") {
     const res = { name: "e2e", tests: n("tests"), pass: n("pass"), fail: n("fail"), skipped: n("skipped"), code: r.code };
     summary.push(res);
     console.log(`\n== e2e: ${res.pass}/${res.tests} passed, ${res.fail} failed, ${res.skipped} skipped`);
-    if (res.fail || r.code !== 0) for (const l of r.out.split("\n").filter((x) => /^\s*not ok |expected|actual|Error/.test(x)).slice(0, 30)) console.log(`   ${l.trim()}`);
+    if (res.fail || r.code !== 0) for (const l of r.out.split("\n").filter((x) => /^\s*not ok |expected|actual|Error|error:/.test(x)).slice(0, 30)) console.log(`   ${l.trim()}`);
   }
 }
 

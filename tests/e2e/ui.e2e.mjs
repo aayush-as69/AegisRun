@@ -127,7 +127,10 @@ test("command palette: Ctrl+K finds pages and executions and is keyboard-operabl
   await dialog.waitFor();
   await page.keyboard.type(latest);
   // Scoped to the dialog: the page behind it can have <option> elements of its own (the Security center's select).
-  await dialog.getByRole("option", { name: new RegExp(latest) }).waitFor();
+  await dialog.getByRole("option", { name: new RegExp(latest) }).waitFor({ timeout: 15000 }).catch(async (e) => {
+    const typed = await page.inputValue("[role=combobox]").catch(() => "?");
+    throw new Error(`${e.message.split("\n")[0]} | typed: "${typed}" | palette: ${(await dialog.innerText().catch(() => "?")).replace(/\s+/g, " ").slice(0, 300)}`);
+  });
   await page.keyboard.press("Enter");
   await page.waitForURL(new RegExp(`/executions/${latest}$`));
 
